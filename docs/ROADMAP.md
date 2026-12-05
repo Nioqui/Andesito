@@ -26,7 +26,7 @@ one fixed workflow, fixed seed, configuration only through environment variables
 
 Phases run in order; each phase ships with its tests and docs.
 
-### Phase 0: restructure without changing behavior
+### Phase 0: restructure without changing behavior (done)
 
 - Move the code into an installable `src/comfyui_mcp/` package (see [ARCHITECTURE.md](ARCHITECTURE.md)).
 - Put the project under git.

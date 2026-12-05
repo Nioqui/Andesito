@@ -4,8 +4,8 @@ import time
 import unittest
 from pathlib import Path
 
-import comfyui_process
-from comfyui_process import ComfyUIStartError, ManagedComfyUI
+from comfyui_mcp.runtime import manager as comfyui_process
+from comfyui_mcp.runtime.manager import ComfyUIStartError, ManagedComfyUI
 
 
 class FakeProcess:

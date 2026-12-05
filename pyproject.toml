@@ -11,7 +11,7 @@ dependencies = ["mcp==2.3.0"]
 
 [project.scripts]
 # Zero-argument launcher for MCP clients whose config has a single command field.
-comfyui-image-server = "server:main"
+comfyui-image-server = "comfyui_mcp.server:main"
 
-[tool.setuptools]
-py-modules = ["server", "comfyui_process"]
+[tool.setuptools.packages.find]
+where = ["src"]

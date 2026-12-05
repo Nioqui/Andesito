@@ -25,10 +25,12 @@ from mcp.server import MCPServer
 from mcp.server.stdio import stdio_server
 from mcp_types import CallToolResult, ImageContent, TextContent
 
-from comfyui_process import ManagedComfyUI, desktop_command
+from comfyui_mcp.runtime.manager import ManagedComfyUI, desktop_command
 
 
-ROOT = Path(__file__).resolve().parent
+# Project folder (src/comfyui_mcp/server.py -> project root). Phase 2 replaces this
+# with per-user config, log and output folders.
+ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_PATH = ROOT / "ComfyUI-Workflows-API.json"
 OUTPUT_DIR = ROOT / "outputs"
 POSITIVE_NODE = "11"

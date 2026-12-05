@@ -11,7 +11,7 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-import server
+from comfyui_mcp import server
 
 
 class StubComfy:

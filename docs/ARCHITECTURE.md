@@ -1,8 +1,8 @@
 # Architecture
 
-Target structure for v1.0. Today the code lives in two modules (`server.py`,
-`comfyui_process.py`); Phase 0 of the [roadmap](ROADMAP.md) moves it into this layout
-without changing behavior.
+Target structure for v1.0. Phase 0 moved the code into `src/comfyui_mcp/` (`server.py`,
+`runtime/manager.py`); later phases of the [roadmap](ROADMAP.md) split it into this layout
+as each area is touched.
 
 ## Principles
 

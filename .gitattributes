@@ -1,0 +1,2 @@
+# Keep the workflow byte-identical: never convert its line endings.
+ComfyUI-Workflows-API.json -text
