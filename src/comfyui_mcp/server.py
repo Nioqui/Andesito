@@ -27,7 +27,7 @@ from mcp_types import CallToolResult, ImageContent, TextContent
 
 from comfyui_mcp.runtime.manager import ManagedComfyUI, desktop_command
 from comfyui_mcp.workflow import (Roles, WorkflowError, apply_prompts, detect_roles, parse_node_overrides,
-                                  validate_api_workflow)
+                                  preflight, validate_api_workflow)
 from comfyui_mcp.workflow import load_workflow as load_workflow_file
 
 
@@ -297,13 +297,34 @@ def check_comfyui() -> dict[str, Any]:
     """Check whether the configured local ComfyUI API is reachable; never generates an image."""
     try:
         info = _request_json("/system_stats")
-        return {"reachable": True, "url": COMFYUI_URL, "system_stats": info}
     except Exception as exc:
         logger.warning("ComfyUI health check failed: %s", exc)
         result = {"reachable": False, "url": COMFYUI_URL, "error": str(exc), "autostart": comfy.autostart}
         if comfy.autostart:
             result["message"] = "ComfyUI is not running; generate_image will start it automatically."
+        result["workflow"] = _workflow_report(check_installed=False)
         return result
+    return {"reachable": True, "url": COMFYUI_URL, "system_stats": info,
+            "workflow": _workflow_report(check_installed=True)}
+
+
+def _workflow_report(*, check_installed: bool) -> dict[str, Any]:
+    """Where the prompts go and, when ComfyUI is up, what it is missing to run the workflow."""
+    report: dict[str, Any] = {"path": str(WORKFLOW_PATH)}
+    try:
+        workflow = load_workflow()
+        roles = workflow_roles(workflow)
+    except WorkflowError as exc:
+        return {**report, "ok": False, "problems": [str(exc)]}
+    report.update(positive=str(roles.positive), negative=str(roles.negative) if roles.negative else None,
+                  output=roles.output)
+    if not check_installed:
+        return {**report, "ok": True, "problems": [], "note": "Installed nodes and models are checked when ComfyUI is running."}
+    try:
+        problems = preflight(workflow, _request_json("/object_info"))
+    except RuntimeError as exc:
+        return {**report, "ok": None, "problems": [f"Could not read installed nodes from ComfyUI: {exc}"]}
+    return {**report, "ok": not problems, "problems": problems}
 
 
 def _job_finished(key: tuple[str, str], future: Future[dict[str, Any]]) -> None:

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from comfyui_mcp.workflow import (PromptInput, WorkflowError, apply_prompts, detect_roles, load_workflow,
-                                  parse_node_overrides)
+                                  parse_node_overrides, preflight)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -144,6 +144,56 @@ class LoadWorkflowTests(unittest.TestCase):
             path.write_text("{", encoding="utf-8")
             with self.assertRaises(WorkflowError):
                 load_workflow(path)
+
+
+def object_info():
+    """Shape of ComfyUI GET /object_info: both combo formats, output_node flags."""
+    return {
+        "CLIPLoader": {"input": {"required": {"clip_name": [["clip.safetensors", "other.safetensors"]]}},
+                       "output_node": False},
+        "CLIPTextEncode": {"input": {"required": {"text": ["STRING", {"multiline": True}], "clip": ["CLIP"]}},
+                           "output_node": False},
+        "KSampler": {"input": {"required": {"seed": ["INT", {}], "positive": ["CONDITIONING"],
+                                            "negative": ["CONDITIONING"]}}, "output_node": False},
+        "SaveImage": {"input": {"required": {"images": ["IMAGE"]}}, "output_node": True},
+        "UnetLoaderGGUF": {"input": {"required": {"unet_name": ["COMBO", {"options": ["model.gguf"]}]}},
+                           "output_node": False},
+    }
+
+
+class PreflightTests(unittest.TestCase):
+    def test_installed_workflow_has_no_problems(self):
+        self.assertEqual(preflight(sd_workflow(), object_info()), [])
+
+    def test_reports_missing_custom_node_type(self):
+        workflow = sd_workflow()
+        workflow["20"] = {"class_type": "MyPack.Upscaler", "inputs": {"image": ["15", 0]}}
+        problems = preflight(workflow, object_info())
+        self.assertEqual(len(problems), 1)
+        self.assertIn("node 20", problems[0])
+        self.assertIn("MyPack.Upscaler", problems[0])
+        self.assertIn("not installed", problems[0])
+
+    def test_reports_missing_model_in_both_combo_formats(self):
+        workflow = sd_workflow()
+        workflow["9"]["inputs"]["clip_name"] = "gone.safetensors"
+        workflow["8"] = {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": "missing.gguf"}}
+        problems = "\n".join(preflight(workflow, object_info()))
+        self.assertIn("node 9 (CLIPLoader) clip_name: 'gone.safetensors' is not available", problems)
+        self.assertIn("node 8 (UnetLoaderGGUF) unet_name: 'missing.gguf' is not available", problems)
+
+    def test_linked_inputs_are_not_checked_as_values(self):
+        workflow = sd_workflow()
+        workflow["9"]["inputs"]["clip_name"] = ["50", 0]
+        workflow["50"] = {"class_type": "SaveImage", "inputs": {"images": ["15", 0]}}
+        self.assertEqual(preflight(workflow, object_info()), [])
+
+    def test_reports_workflow_without_output_node(self):
+        workflow = sd_workflow()
+        del workflow["16"]
+        problems = preflight(workflow, object_info())
+        self.assertEqual(len(problems), 1)
+        self.assertIn("no output node", problems[0])
 
 
 if __name__ == "__main__":

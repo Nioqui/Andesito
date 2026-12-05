@@ -173,3 +173,50 @@ def _override_input(workflow: dict[str, Any], role: str, value: str) -> PromptIn
         raise WorkflowError(f"{OVERRIDE_VARIABLE} {role}={value}: node {node_id} ({node['class_type']}) has no "
                             f"text input named {input_name!r}.")
     return PromptInput(node_id, input_name)
+
+
+def preflight(workflow: dict[str, Any], object_info: dict[str, Any]) -> list[str]:
+    """Problems ComfyUI would reject the workflow for, found from GET /object_info without running it."""
+    problems: list[str] = []
+    has_output = unknown_types = False
+    for node_id, node in workflow.items():
+        class_type = node["class_type"]
+        info = object_info.get(class_type)
+        if not isinstance(info, dict):
+            problems.append(f"node {node_id} uses {class_type}, which is not installed in ComfyUI "
+                            "(install the custom node pack that provides it).")
+            unknown_types = True  # it might be the output node
+            continue
+        has_output = has_output or bool(info.get("output_node"))
+        specs = _input_specs(info)
+        for name, value in node["inputs"].items():
+            options = _combo_options(specs.get(name))
+            if options is None or _is_link(value):
+                continue
+            missing = [item for item in (value if isinstance(value, list) else [value]) if item not in options]
+            if missing:
+                problems.append(f"node {node_id} ({class_type}) {name}: {', '.join(repr(m) for m in missing)} "
+                                "is not available in ComfyUI (missing model or file?).")
+    if not has_output and not unknown_types:
+        problems.append("The workflow has no output node: add a node that saves images (for example SaveImage).")
+    return problems
+
+
+def _input_specs(info: dict[str, Any]) -> dict[str, Any]:
+    inputs = info.get("input") if isinstance(info.get("input"), dict) else {}
+    specs: dict[str, Any] = {}
+    for group in ("required", "optional"):
+        if isinstance(inputs.get(group), dict):
+            specs.update(inputs[group])
+    return specs
+
+
+def _combo_options(spec: Any) -> list[Any] | None:
+    """Allowed values of a combo input in either format: [[...], {...}] or ["COMBO", {"options": [...]}]."""
+    if not isinstance(spec, (list, tuple)) or not spec:
+        return None
+    if isinstance(spec[0], list):
+        return spec[0]
+    if spec[0] == "COMBO" and len(spec) > 1 and isinstance(spec[1], dict) and isinstance(spec[1].get("options"), list):
+        return spec[1]["options"]
+    return None

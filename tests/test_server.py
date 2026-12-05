@@ -301,6 +301,28 @@ class ComfyProcessIntegrationTests(unittest.TestCase):
         self.assertTrue(result["autostart"])
         self.assertIn("generate_image will start it", result["message"])
 
+    def test_check_reports_workflow_roles_and_preflight_problems(self):
+        info = {"CLIPTextEncode": {"input": {"required": {"text": ["STRING"]}}, "output_node": False},
+                "KSampler": {"input": {"required": {}}, "output_node": False},
+                "SaveImageAdvanced": {"input": {"required": {}}, "output_node": True}}
+        workflow = dict(self.workflow, **{"10": {"class_type": "VAELoader", "inputs": {"vae_name": "x"}}})
+        replies = {"/system_stats": {"system": {}}, "/object_info": info}
+        with mock.patch.object(server, "load_workflow", return_value=workflow),                 mock.patch.object(server, "_request_json", side_effect=lambda path, **kw: replies[path]):
+            result = server.check_comfyui()
+        self.assertTrue(result["reachable"])
+        report = result["workflow"]
+        self.assertFalse(report["ok"])
+        self.assertEqual((report["positive"], report["negative"]), ("11.text", "12.text"))
+        self.assertIn("VAELoader", report["problems"][0])
+
+    def test_check_reports_role_problems_even_when_comfyui_is_down(self):
+        broken = {"1": {"class_type": "SaveImage", "inputs": {}}}
+        with mock.patch.object(server, "load_workflow", return_value=broken),                 mock.patch.object(server, "_request_json", side_effect=RuntimeError("down")):
+            result = server.check_comfyui()
+        self.assertFalse(result["reachable"])
+        self.assertFalse(result["workflow"]["ok"])
+        self.assertIn("positive prompt", result["workflow"]["problems"][0])
+
     def test_check_never_starts_comfyui(self):
         stub = StubComfy()
         with mock.patch.object(server, "comfy", stub), \
