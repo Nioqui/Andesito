@@ -493,5 +493,47 @@ class PromptRejectionTests(unittest.TestCase):
         self.assertIn("500", str(caught.exception))
 
 
+class RobustnessTests(unittest.TestCase):
+    def test_dropped_connection_is_a_transient_api_error(self):
+        import http.client
+        for error in (http.client.RemoteDisconnected("closed"), ConnectionResetError("reset"),
+                      http.client.IncompleteRead(b"")):
+            with self.subTest(error=type(error).__name__), mock.patch("urllib.request.urlopen", side_effect=error):
+                with self.assertRaises(RuntimeError):
+                    server._request_json("/history/pid")
+
+    def test_dropped_connection_while_polling_does_not_kill_the_job(self):
+        import http.client
+        done = {"pid": {"status": {"completed": True, "status_str": "success", "messages": []},
+                        "outputs": {"16": {"images": [{"filename": "r.png"}]}}}}
+        replies = [http.client.RemoteDisconnected("closed"), done]
+
+        def fake_urlopen(request, timeout=None):
+            reply = replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return contextlib.nullcontext(mock.Mock(read=lambda: json.dumps(reply).encode()))
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen),                 mock.patch.object(server, "POLL_INTERVAL_SECONDS", 0),                 mock.patch.object(server, "_download_image", return_value=Path("outputs/r.png")):
+            result = server._wait_and_collect("pid")
+        self.assertEqual(result["saved_images"], [str(Path("outputs/r.png"))])
+
+    def test_finished_jobs_are_logged_even_when_nobody_waits(self):
+        from concurrent.futures import Future
+        ok, failed = Future(), Future()
+        ok.set_result({"prompt_id": "p1", "saved_images": ["outputs/a.png"]})
+        failed.set_exception(RuntimeError("disk full"))
+        with self.assertLogs("comfyui_mcp", level="INFO") as logs:
+            for key, future in ((("a", ""), ok), (("b", ""), failed)):
+                with server._jobs_lock:
+                    server._jobs[key] = (future, None)
+                server._job_finished(key, future)
+        text = "\n".join(logs.output)
+        self.assertIn("p1", text)
+        self.assertIn("outputs/a.png", text)
+        self.assertIn("ERROR", text)
+        self.assertIn("disk full", text)
+
+
 if __name__ == "__main__":
     unittest.main()

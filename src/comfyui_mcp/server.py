@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import http.client
 import copy
 import io
 import json
@@ -145,7 +146,9 @@ def _request_json(path: str, *, method: str = "GET", payload: dict[str, Any] | N
         if rejection:
             raise RuntimeError(f"ComfyUI rejected the workflow before running it: {rejection}") from exc
         raise RuntimeError(f"ComfyUI API request {method} {path} failed: {exc}") from exc
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+    # OSError and HTTPException cover dropped connections (RemoteDisconnected, ConnectionResetError,
+    # IncompleteRead), which urllib does not wrap in URLError; callers treat RuntimeError as transient.
+    except (urllib.error.URLError, OSError, http.client.HTTPException, json.JSONDecodeError) as exc:
         raise RuntimeError(f"ComfyUI API request {method} {path} failed: {exc}") from exc
 
 
@@ -186,7 +189,7 @@ def _download_image(metadata: dict[str, Any], prompt_id: str) -> Path:
     try:
         with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
             image_data = response.read()
-    except (urllib.error.URLError, TimeoutError) as exc:
+    except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
         raise RuntimeError(f"Could not retrieve ComfyUI image {filename}: {exc}") from exc
     if not image_data:
         raise RuntimeError(f"ComfyUI returned an empty image for {filename}.")
@@ -328,10 +331,17 @@ def _workflow_report(*, check_installed: bool) -> dict[str, Any]:
 
 
 def _job_finished(key: tuple[str, str], future: Future[dict[str, Any]]) -> None:
+    error = future.exception()
+    if error is None:
+        result = future.result()
+        logger.info("Generation finished: prompt_id=%s saved %s", result.get("prompt_id"), result.get("saved_images"))
+    else:
+        # Logged here too: when the client stopped waiting, nobody else reports it.
+        logger.error("Generation failed: %s", error)
     with _jobs_lock:
         if _jobs.get(key, (None,))[0] is not future:
             return
-        if future.exception() is not None:
+        if error is not None:
             del _jobs[key]  # failures are never reused; a retry submits again
         else:
             _jobs[key] = (future, time.monotonic())
