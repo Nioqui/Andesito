@@ -38,7 +38,6 @@ WORKFLOW_PATH = Path(os.environ.get("COMFYUI_WORKFLOW") or ROOT / "ComfyUI-Workf
 # Optional node ids when the graph is ambiguous, e.g. "positive=11,negative=12,output=16".
 WORKFLOW_NODES = os.environ.get("COMFYUI_WORKFLOW_NODES", "")
 OUTPUT_DIR = ROOT / "outputs"
-SAVE_NODE = "16"
 COMFYUI_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HTTP_TIMEOUT_SECONDS = float(os.environ.get("COMFYUI_HTTP_TIMEOUT_SECONDS", "10"))
 GENERATION_TIMEOUT_SECONDS = float(os.environ.get("COMFYUI_TIMEOUT_SECONDS", "1800"))
@@ -100,13 +99,26 @@ def prepare_workflow(workflow: dict[str, Any], positive_prompt: str, negative_pr
     return apply_prompts(workflow, workflow_roles(workflow), positive_prompt, negative_prompt)
 
 
-def images_for_save_node(history: dict[str, Any], node_id: str) -> list[dict[str, Any]]:
+def collect_output_images(history: dict[str, Any], output_node: str | None = None) -> list[tuple[str, dict[str, Any]]]:
+    """Saved images from the finished prompt: every saving node, or only `output_node` when set.
+
+    Previews (type "temp") are skipped, so any custom save node works without configuration.
+    """
     outputs = history.get("outputs", {})
-    node_output = outputs.get(node_id, {}) if isinstance(outputs, dict) else {}
-    images = node_output.get("images", []) if isinstance(node_output, dict) else []
-    if not isinstance(images, list) or not images or any(not isinstance(item, dict) or not item.get("filename") for item in images):
-        raise RuntimeError(f"Completed execution has no image metadata from SaveImage node {node_id}.")
-    return images
+    outputs = outputs if isinstance(outputs, dict) else {}
+    found: list[tuple[str, dict[str, Any]]] = []
+    for node_id, node_output in outputs.items():
+        if output_node is not None and node_id != output_node:
+            continue
+        images = node_output.get("images") if isinstance(node_output, dict) else None
+        for image in images if isinstance(images, list) else []:
+            if isinstance(image, dict) and image.get("filename") and image.get("type", "output") != "temp":
+                found.append((node_id, image))
+    if not found:
+        where = f"output node {output_node}" if output_node is not None else "any node"
+        raise RuntimeError(f"Completed execution has no saved images from {where} (previews are not saved); "
+                           "the workflow needs a node that saves images.")
+    return found
 
 
 def validate_png(data: bytes) -> tuple[int, int]:
@@ -228,12 +240,14 @@ comfy = _build_comfy_manager()
 
 
 def _execute_generation(positive_prompt: str, negative_prompt: str) -> dict[str, Any]:
-    workflow = prepare_workflow(load_workflow(), positive_prompt, negative_prompt)
+    workflow = load_workflow()
+    roles = workflow_roles(workflow)
+    prepared = apply_prompts(workflow, roles, positive_prompt, negative_prompt)
     with comfy.session():  # starts ComfyUI if needed; idle countdown begins when this ends
-        return _submit_and_wait(workflow)
+        return _submit_and_wait(prepared, roles.output)
 
 
-def _submit_and_wait(workflow: dict[str, Any]) -> dict[str, Any]:
+def _submit_and_wait(workflow: dict[str, Any], output_node: str | None = None) -> dict[str, Any]:
     submitted = _request_json("/prompt", method="POST", payload={"prompt": workflow, "client_id": str(uuid.uuid4())})
     prompt_id = submitted.get("prompt_id") if isinstance(submitted, dict) else None
     if not isinstance(prompt_id, str) or not prompt_id:
@@ -241,12 +255,12 @@ def _submit_and_wait(workflow: dict[str, Any]) -> dict[str, Any]:
     logger.info("Submitted ComfyUI prompt_id=%s", prompt_id)
     _pending_prompt_ids.add(prompt_id)
     try:
-        return _wait_and_collect(prompt_id)
+        return _wait_and_collect(prompt_id, output_node)
     finally:
         _pending_prompt_ids.discard(prompt_id)
 
 
-def _wait_and_collect(prompt_id: str) -> dict[str, Any]:
+def _wait_and_collect(prompt_id: str, output_node: str | None = None) -> dict[str, Any]:
     deadline = time.monotonic() + GENERATION_TIMEOUT_SECONDS
     history: dict[str, Any] | None = None
     while time.monotonic() < deadline:
@@ -270,10 +284,12 @@ def _wait_and_collect(prompt_id: str) -> dict[str, Any]:
     else:
         raise TimeoutError(f"ComfyUI prompt_id={prompt_id} did not complete within {GENERATION_TIMEOUT_SECONDS:g} seconds; generation was not cancelled.")
     assert history is not None
-    images = images_for_save_node(history, SAVE_NODE)
+    found = collect_output_images(history, output_node)
+    images = [image for _, image in found]
     saved = [_download_image(image, prompt_id) for image in images]
+    node_ids = list(dict.fromkeys(node_id for node_id, _ in found))
     return {"success": True, "prompt_id": prompt_id, "saved_images": [str(path) for path in saved],
-            "save_node_id": SAVE_NODE, "image_metadata": images}
+            "save_node_id": node_ids[0], "output_node_ids": node_ids, "image_metadata": images}
 
 
 @server.tool()

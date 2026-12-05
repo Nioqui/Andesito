@@ -90,7 +90,27 @@ class WorkflowTests(unittest.TestCase):
 
     def test_extracts_images_from_actual_save_node(self):
         history = {"outputs": {"16": {"images": [{"filename": "result.png", "subfolder": "", "type": "output"}]}}}
-        self.assertEqual(server.images_for_save_node(history, "16")[0]["filename"], "result.png")
+        self.assertEqual(server.collect_output_images(history), [("16", history["outputs"]["16"]["images"][0])])
+
+    def test_collects_saved_images_from_any_custom_save_node_but_not_previews(self):
+        saved = {"filename": "a.png", "type": "output"}
+        untyped = {"filename": "b.png"}
+        history = {"outputs": {"40": {"images": [{"filename": "p.png", "type": "temp"}]},
+                               "41": {"images": [saved]}, "42": {"images": [untyped]}, "43": {"text": ["x"]}}}
+        self.assertEqual(server.collect_output_images(history), [("41", saved), ("42", untyped)])
+
+    def test_output_override_limits_collection_to_that_node(self):
+        history = {"outputs": {"41": {"images": [{"filename": "a.png"}]}, "42": {"images": [{"filename": "b.png"}]}}}
+        self.assertEqual(server.collect_output_images(history, "42"), [("42", {"filename": "b.png"})])
+        with self.assertRaises(RuntimeError) as caught:
+            server.collect_output_images(history, "99")
+        self.assertIn("node 99", str(caught.exception))
+
+    def test_only_previews_is_a_clear_error(self):
+        history = {"outputs": {"40": {"images": [{"filename": "p.png", "type": "temp"}]}}}
+        with self.assertRaises(RuntimeError) as caught:
+            server.collect_output_images(history)
+        self.assertIn("no saved images", str(caught.exception))
 
 
 class PngValidationTests(unittest.TestCase):
@@ -259,6 +279,20 @@ class ComfyProcessIntegrationTests(unittest.TestCase):
             server._execute_generation("p", "n")
         self.assertEqual(stub.sessions, 1)
         self.assertTrue(calls and all(count == 1 for count in calls))
+
+    def test_output_override_reaches_result_collection(self):
+        done = {"pid": {"status": {"completed": True, "status_str": "success", "messages": []},
+                        "outputs": {"16": {"images": [{"filename": "a.png"}]},
+                                    "17": {"images": [{"filename": "b.png"}]}}}}
+        with mock.patch.object(server, "comfy", StubComfy()), \
+                mock.patch.object(server, "WORKFLOW_NODES", "output=16"), \
+                mock.patch.object(server, "load_workflow", return_value=self.workflow), \
+                mock.patch.object(server, "_request_json",
+                                  side_effect=lambda path, **kw: {"prompt_id": "pid"} if path == "/prompt" else done), \
+                mock.patch.object(server, "_download_image", side_effect=lambda image, pid: Path(image["filename"])):
+            result = server._execute_generation("p", "n")
+        self.assertEqual(result["image_metadata"], [{"filename": "a.png"}])
+        self.assertEqual((result["save_node_id"], result["output_node_ids"]), ("16", ["16"]))
 
     def test_check_reports_autostart_when_comfyui_is_down(self):
         with mock.patch.object(server, "_request_json", side_effect=RuntimeError("connection refused")):
