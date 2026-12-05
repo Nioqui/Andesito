@@ -17,8 +17,8 @@ Branch: `feat/workflow-roles`. Delivery: ask-on-risk. Runner: `.venv\Scripts\pyt
 
 ## Tasks
 
-- [ ] T1 S2 inline: summarize HTTP 400 bodies from `/prompt`.
-- [ ] T2 S3,S4,S6,S7 inline: `workflow` package (load, roles, patch) replacing hardcoded `11`/`12`.
+- [x] T1 S2 inline: summarize HTTP 400 bodies from `/prompt`. RED 2/3 → GREEN, commit 795e939.
+- [x] T2 S3,S4,S6,S7 inline: `workflow` package (load, roles, patch) replacing hardcoded `11`/`12`. RED (import) → 14 GREEN; server wiring tests added after the code (passed first run).
 - [ ] T3 S5 inline: output collection from history.
 - [ ] T4 S8 inline: preflight against `/object_info` in `check_comfyui`.
 - [ ] T5 S1,S9 inline: docs (README, ROADMAP), full suite, live check.

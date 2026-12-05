@@ -59,7 +59,7 @@ class WorkflowTests(unittest.TestCase):
         self.workflow = {
             "11": {"class_type": "CLIPTextEncode", "inputs": {"text": "old positive", "clip": ["9", 0]}},
             "12": {"class_type": "CLIPTextEncode", "inputs": {"text": "old negative", "clip": ["9", 0]}},
-            "14": {"class_type": "KSampler", "inputs": {"seed": 42, "steps": 20}},
+            "14": {"class_type": "KSampler", "inputs": {"seed": 42, "steps": 20, "positive": ["11", 0], "negative": ["12", 0]}},
             "16": {"class_type": "SaveImageAdvanced", "inputs": {"filename_prefix": "ComfyUI", "images": ["15", 0]}},
         }
 
@@ -74,6 +74,19 @@ class WorkflowTests(unittest.TestCase):
     def test_rejects_non_api_workflow(self):
         with self.assertRaises(server.WorkflowError):
             server.prepare_workflow({"nodes": []}, "positive", "")
+
+    def test_uses_the_configured_workflow_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mine.json"
+            path.write_text(json.dumps(self.workflow), encoding="utf-8")
+            with mock.patch.object(server, "WORKFLOW_PATH", path):
+                self.assertEqual(server.load_workflow(), self.workflow)
+
+    def test_node_overrides_are_applied(self):
+        with mock.patch.object(server, "WORKFLOW_NODES", "positive=12,negative=11"):
+            result = server.prepare_workflow(self.workflow, "new positive", "new negative")
+        self.assertEqual(result["12"]["inputs"]["text"], "new positive")
+        self.assertEqual(result["11"]["inputs"]["text"], "new negative")
 
     def test_extracts_images_from_actual_save_node(self):
         history = {"outputs": {"16": {"images": [{"filename": "result.png", "subfolder": "", "type": "output"}]}}}
@@ -225,6 +238,7 @@ class ComfyProcessIntegrationTests(unittest.TestCase):
     workflow = {
         "11": {"class_type": "CLIPTextEncode", "inputs": {"text": ""}},
         "12": {"class_type": "CLIPTextEncode", "inputs": {"text": ""}},
+        "14": {"class_type": "KSampler", "inputs": {"positive": ["11", 0], "negative": ["12", 0]}},
         "16": {"class_type": "SaveImageAdvanced", "inputs": {}},
     }
 
@@ -274,6 +288,7 @@ class LifecycleTests(unittest.TestCase):
         workflow = {
             "11": {"class_type": "CLIPTextEncode", "inputs": {"text": ""}},
             "12": {"class_type": "CLIPTextEncode", "inputs": {"text": ""}},
+            "14": {"class_type": "KSampler", "inputs": {"positive": ["11", 0], "negative": ["12", 0]}},
             "16": {"class_type": "SaveImageAdvanced", "inputs": {}},
         }
         seen_during_wait = []
@@ -332,6 +347,7 @@ class PollingTests(unittest.TestCase):
         workflow = {
             "11": {"class_type": "CLIPTextEncode", "inputs": {"text": ""}},
             "12": {"class_type": "CLIPTextEncode", "inputs": {"text": ""}},
+            "14": {"class_type": "KSampler", "inputs": {"positive": ["11", 0], "negative": ["12", 0]}},
             "16": {"class_type": "SaveImageAdvanced", "inputs": {}},
         }
         error = {"node_id": "15", "node_type": "VAEDecode", "exception_type": "torch.AcceleratorError",
@@ -356,6 +372,7 @@ class PollingTests(unittest.TestCase):
         workflow = {
             "11": {"class_type": "CLIPTextEncode", "inputs": {"text": ""}},
             "12": {"class_type": "CLIPTextEncode", "inputs": {"text": ""}},
+            "14": {"class_type": "KSampler", "inputs": {"positive": ["11", 0], "negative": ["12", 0]}},
             "16": {"class_type": "SaveImageAdvanced", "inputs": {}},
         }
         done = {"pid": {"status": {"completed": True, "status_str": "success", "messages": []},

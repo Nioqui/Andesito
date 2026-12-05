@@ -26,15 +26,18 @@ from mcp.server.stdio import stdio_server
 from mcp_types import CallToolResult, ImageContent, TextContent
 
 from comfyui_mcp.runtime.manager import ManagedComfyUI, desktop_command
+from comfyui_mcp.workflow import (Roles, WorkflowError, apply_prompts, detect_roles, parse_node_overrides,
+                                  validate_api_workflow)
+from comfyui_mcp.workflow import load_workflow as load_workflow_file
 
 
 # Project folder (src/comfyui_mcp/server.py -> project root). Phase 2 replaces this
 # with per-user config, log and output folders.
 ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW_PATH = ROOT / "ComfyUI-Workflows-API.json"
+WORKFLOW_PATH = Path(os.environ.get("COMFYUI_WORKFLOW") or ROOT / "ComfyUI-Workflows-API.json")
+# Optional node ids when the graph is ambiguous, e.g. "positive=11,negative=12,output=16".
+WORKFLOW_NODES = os.environ.get("COMFYUI_WORKFLOW_NODES", "")
 OUTPUT_DIR = ROOT / "outputs"
-POSITIVE_NODE = "11"
-NEGATIVE_NODE = "12"
 SAVE_NODE = "16"
 COMFYUI_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
 HTTP_TIMEOUT_SECONDS = float(os.environ.get("COMFYUI_HTTP_TIMEOUT_SECONDS", "10"))
@@ -85,45 +88,16 @@ _jobs_lock = threading.Lock()
 _pending_prompt_ids: set[str] = set()
 
 
-class WorkflowError(ValueError):
-    """The configured workflow does not match the verified API workflow contract."""
-
-
-def validate_api_workflow(workflow: Any) -> dict[str, Any]:
-    if not isinstance(workflow, dict) or not workflow:
-        raise WorkflowError("Workflow must be a non-empty ComfyUI API prompt object.")
-    for node_id, node in workflow.items():
-        if not isinstance(node, dict) or not isinstance(node.get("class_type"), str) or not isinstance(node.get("inputs"), dict):
-            raise WorkflowError(f"Node {node_id!r} is not in ComfyUI API format (expected class_type and inputs).")
-    for node_id, expected in ((POSITIVE_NODE, "CLIPTextEncode"), (NEGATIVE_NODE, "CLIPTextEncode"), (SAVE_NODE, "SaveImageAdvanced")):
-        node = workflow.get(node_id)
-        if node is None or node.get("class_type") != expected:
-            raise WorkflowError(f"Verified workflow node {node_id} must be {expected}.")
-    if "text" not in workflow[POSITIVE_NODE]["inputs"] or "text" not in workflow[NEGATIVE_NODE]["inputs"]:
-        raise WorkflowError("Verified prompt nodes must each contain a text input.")
-    return workflow
-
-
 def load_workflow() -> dict[str, Any]:
-    try:
-        with WORKFLOW_PATH.open("r", encoding="utf-8") as handle:
-            return validate_api_workflow(json.load(handle))
-    except OSError as exc:
-        raise WorkflowError(f"Cannot read verified workflow {WORKFLOW_PATH}: {exc}") from exc
-    except json.JSONDecodeError as exc:
-        raise WorkflowError(f"Workflow is not valid JSON: {exc}") from exc
+    return load_workflow_file(WORKFLOW_PATH)
+
+
+def workflow_roles(workflow: dict[str, Any]) -> Roles:
+    return detect_roles(workflow, parse_node_overrides(WORKFLOW_NODES))
 
 
 def prepare_workflow(workflow: dict[str, Any], positive_prompt: str, negative_prompt: str = "") -> dict[str, Any]:
-    validate_api_workflow(workflow)
-    if not isinstance(positive_prompt, str) or not positive_prompt.strip():
-        raise ValueError("positive_prompt must be a non-empty string.")
-    if not isinstance(negative_prompt, str):
-        raise ValueError("negative_prompt must be a string when provided.")
-    result = copy.deepcopy(workflow)
-    result[POSITIVE_NODE]["inputs"]["text"] = positive_prompt
-    result[NEGATIVE_NODE]["inputs"]["text"] = negative_prompt
-    return result
+    return apply_prompts(workflow, workflow_roles(workflow), positive_prompt, negative_prompt)
 
 
 def images_for_save_node(history: dict[str, Any], node_id: str) -> list[dict[str, Any]]:
