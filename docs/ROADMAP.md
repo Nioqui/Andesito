@@ -32,23 +32,25 @@ Phases run in order; each phase ships with its tests and docs.
 - Put the project under git.
 - Acceptance: the existing 39 tests pass unchanged in meaning; the Bionic setup keeps working.
 
-### Phase 1: bring your own workflow (custom nodes included)
+### Phase 1: bring your own workflow (custom nodes included) (done)
 
-1. **Workflow import** — `comfyui-mcp workflow add <file.json>` copies an API-format workflow
-   into the config folder. A UI-format workflow (the one saved with "Save", not "Export (API)")
-   is rejected with a message that explains how to export the API format.
-2. **Automatic role detection** — find the positive prompt, negative prompt, and output nodes
-   by following the sampler's `positive` / `negative` inputs back to their text node, and by
-   locating nodes that produce images. Works for any node pack, because it uses the graph,
-   not node names. When detection is ambiguous, the import stops and asks for the node ids,
-   which are then stored as a manual override.
-3. **Pre-flight validation against the running ComfyUI** (`GET /object_info`, verified to exist):
-   - every `class_type` in the workflow exists → otherwise list the missing node types;
-   - every input with a fixed list of values (checkpoints, LoRAs, VAEs, samplers) uses a value
-     ComfyUI offers → otherwise list the missing model files;
-   - errors are reported in seconds by `check_comfyui` and `doctor`, never after a 10-minute wait.
-4. Acceptance: a workflow that uses custom nodes imports, validates, and generates; a workflow
-   with a missing node or model fails fast with the exact node type or file name.
+1. **Any API workflow** — `COMFYUI_WORKFLOW` points to the file. A UI-format workflow (saved
+   with "Save" instead of "Export (API)") is rejected with export instructions.
+2. **Automatic role detection** — the positive and negative prompt inputs are found by following
+   the sampler's `positive` / `negative` links (or a guider's `conditioning`) upstream to the
+   first text input, including text fed by a primitive node. Works for any node pack, because it
+   uses the graph, not node names. Ambiguous graphs stop with the candidate ids and the override
+   to use: `COMFYUI_WORKFLOW_NODES=positive=11,negative=12,output=16`.
+3. **Outputs** — images come from every node that saved images (previews are skipped), so custom
+   save nodes work; `output=<id>` limits it to one node.
+4. **Readable rejections** — ComfyUI itself rejects a prompt with a missing node type or model
+   (HTTP 400) before running it; the tool error now names the node, input and value instead of
+   "Bad Request".
+5. **Pre-flight in `check_comfyui`** (`GET /object_info`): missing node types, values ComfyUI
+   does not offer (models, files), and a missing output node, reported without generating.
+   Verified live against the installed ComfyUI (1096 node types).
+
+Moved to Phase 2: `comfyui-mcp workflow add` (needs the config folder) and `doctor`.
 
 ### Phase 2: configuration and CLI
 

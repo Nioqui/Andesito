@@ -21,7 +21,7 @@ Branch: `feat/workflow-roles`. Delivery: ask-on-risk. Runner: `.venv\Scripts\pyt
 - [x] T2 S3,S4,S6,S7 inline: `workflow` package (load, roles, patch) replacing hardcoded `11`/`12`. RED (import) → 14 GREEN; server wiring tests added after the code (passed first run).
 - [x] T3 S5 inline: output collection from history. RED 4 errors → GREEN; adds `output_node_ids`, keeps `save_node_id`.
 - [x] T4 S8 inline: preflight against `/object_info` in `check_comfyui`. RED 3 errors → GREEN (69 tests). Live: real /object_info (1096 types), project workflow ok; missing model and missing node reported by preflight and by real /prompt 400 summary.
-- [ ] T5 S1,S9 inline: docs (README, ROADMAP), full suite, live check.
+- [x] T5 S1,S9 inline: docs (README, ROADMAP), full suite (69 OK), stdio probe via exe OK, Bionic lifecycle emulator exit 0 no survivors, workflow sha unchanged. Pending: one real generation in Bionic.
 
 Route: inline for all tasks (one writer, sequential dependent changes; no parallel units).
 Risk: item 3 for T2/T5 (tool error text and metadata consumed by MCP clients; kept compatible).
@@ -31,3 +31,4 @@ Risk: item 3 for T2/T5 (tool error text and metadata consumed by MCP clients; ke
 - L1 (2026-12-05) User: "okey, docuente todos estos cambios. porque me gusto todo. necesito que funcione de manera solida. y que la gente pueda importar nodos especificos sin que de problemas. ademas ahora mis cambios, basicamente necesitaria saber cuando se apaga el servidor. una notificacion un puntito verde que se pone rojo o algo asi. documenta todo y planeemos una estructura escalable para el proyecto completo."
 - L2 (2026-12-05) User: "si adelante, una cosa. requiere tener comfy ui previamente instalado ?" → Phase 1 authorized.
 - L3 Evidence: installed ComfyUI `execution.py` `validate_prompt` already rejects missing node types (`missing_node_type`) and invalid combo values (`value_not_in_list`) with HTTP 400 before running; our `_request_json` drops that body. ROADMAP claim "never after a 10-minute wait" was inaccurate and is corrected.
+- L4 (2026-12-05) Closed: T1-T5 done on feat/workflow-roles. Not run: a real image generation with the new code (user to run in Bionic). Next: Phase 2 (config + CLI).
