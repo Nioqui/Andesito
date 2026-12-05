@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "comfyui-image-server"
+version = "0.1.0"
+description = "Local stdio MCP server that runs the project's ComfyUI API workflow."
+requires-python = ">=3.10"
+dependencies = ["mcp==2.3.0"]
+
+[project.scripts]
+# Zero-argument launcher for MCP clients whose config has a single command field.
+comfyui-image-server = "server:main"
+
+[tool.setuptools]
+py-modules = ["server", "comfyui_process"]

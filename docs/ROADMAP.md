@@ -1,0 +1,119 @@
+# Roadmap: ComfyUI Image Server
+
+Goal: turn the local MCP server into a package that anyone can install from the
+command line, use with their own ComfyUI workflow (custom nodes included), and
+trust to behave predictably. A presentation website comes after the package.
+
+Status legend: `done` = implemented and verified live; `planned` = agreed, not started;
+`v2` = after the first public release.
+
+## Where we are (v0.1, done)
+
+| Capability | Status | Evidence |
+|---|---|---|
+| Two MCP tools: `check_comfyui`, `generate_image(positive_prompt, negative_prompt)` | done | unit tests + live run in LM Studio Bionic |
+| Deterministic run: only the two prompt texts change, the workflow file is never modified | done | `prepare_workflow` tests, workflow sha256 unchanged |
+| Waits for the exact `prompt_id`, validates the PNG, returns ImageContent + path + metadata | done | unit tests + live run |
+| Timeout or client disconnect never cancels a started generation; duplicate calls join the same job | done | unit tests |
+| Clean exit when the MCP client closes stdin; no orphan processes | done | Bionic emulator + live Bionic close (exit code 0) |
+| Headless ComfyUI started on demand, stopped after 5 min idle or on MCP exit; an externally started ComfyUI is never stopped | done | 13 unit tests + live run (up in 28 s, idle stop verified) |
+| Image shown in Bionic chat through `attach_file` (`display_instructions`) | done | live run |
+
+Known limits today: Windows + ComfyUI Desktop only, hardcoded node ids (`11`, `12`, `16`),
+one fixed workflow, fixed seed, configuration only through environment variables.
+
+## v1.0: installable for everyone
+
+Phases run in order; each phase ships with its tests and docs.
+
+### Phase 0: restructure without changing behavior
+
+- Move the code into an installable `src/comfyui_mcp/` package (see [ARCHITECTURE.md](ARCHITECTURE.md)).
+- Put the project under git.
+- Acceptance: the existing 39 tests pass unchanged in meaning; the Bionic setup keeps working.
+
+### Phase 1: bring your own workflow (custom nodes included)
+
+1. **Workflow import** — `comfyui-mcp workflow add <file.json>` copies an API-format workflow
+   into the config folder. A UI-format workflow (the one saved with "Save", not "Export (API)")
+   is rejected with a message that explains how to export the API format.
+2. **Automatic role detection** — find the positive prompt, negative prompt, and output nodes
+   by following the sampler's `positive` / `negative` inputs back to their text node, and by
+   locating nodes that produce images. Works for any node pack, because it uses the graph,
+   not node names. When detection is ambiguous, the import stops and asks for the node ids,
+   which are then stored as a manual override.
+3. **Pre-flight validation against the running ComfyUI** (`GET /object_info`, verified to exist):
+   - every `class_type` in the workflow exists → otherwise list the missing node types;
+   - every input with a fixed list of values (checkpoints, LoRAs, VAEs, samplers) uses a value
+     ComfyUI offers → otherwise list the missing model files;
+   - errors are reported in seconds by `check_comfyui` and `doctor`, never after a 10-minute wait.
+4. Acceptance: a workflow that uses custom nodes imports, validates, and generates; a workflow
+   with a missing node or model fails fast with the exact node type or file name.
+
+### Phase 2: configuration and CLI
+
+- One config file (`config.toml` in the user config folder) replaces most environment variables;
+  environment variables still override it.
+- **ComfyUI launchers**: `desktop` (current behavior), `portable`, `manual` (python + `main.py`),
+  `none` (never start ComfyUI).
+- Commands:
+
+  | Command | Purpose |
+  |---|---|
+  | `comfyui-mcp init` | detect ComfyUI, pick the launcher, import a workflow, write the config |
+  | `comfyui-mcp doctor` | full diagnosis: config, ComfyUI reachable, nodes and models present |
+  | `comfyui-mcp serve` | run the MCP server (what MCP clients call) |
+  | `comfyui-mcp status` | one-line state of the MCP server and ComfyUI |
+  | `comfyui-mcp client-config bionic\|claude\|cursor` | print the exact values to paste in each client |
+  | `comfyui-mcp workflow add\|list\|show` | manage workflows |
+
+### Phase 3: server status indicator (green / red dot)
+
+Requested: know when the server shuts down, with a notification or a dot that turns from green to red.
+
+- The MCP server writes a small **state file** (pid, ComfyUI state, current job, heartbeat time).
+- A separate **tray app** (`comfyui-mcp tray`) reads it and shows a dot in the Windows tray:
+
+  | Dot | Meaning |
+  |---|---|
+  | green | MCP server running, ComfyUI up |
+  | yellow | ComfyUI starting or generating |
+  | gray | MCP server running, ComfyUI stopped (idle shutdown) |
+  | red | MCP server not running, or ComfyUI crashed |
+
+- A Windows notification fires on each transition ("ComfyUI stopped after 5 min idle",
+  "MCP server closed", "ComfyUI crashed during startup").
+- Why a separate process: if the dot lived inside the MCP server, it would disappear together
+  with the server instead of turning red.
+- `comfyui-mcp status` reads the same state file, so the CLI and the tray never disagree.
+
+### Phase 4: cheap wins
+
+- **Seed mode**: `seed = "fixed" | "random"` in the config; `fixed` stays the default.
+- **Free VRAM after generation**: optional call to ComfyUI `POST /free`
+  (`unload_models`, `free_memory`; verified in the installed ComfyUI). Useful when an LLM and
+  ComfyUI share the same GPU.
+- **Metadata sidecar**: a `.json` next to each PNG with prompts, seed, workflow name and
+  `prompt_id`, so any image can be reproduced.
+
+### Phase 5: distribution
+
+- Install as an isolated CLI tool (`pipx install` or `uv tool install`), then the setup commands.
+- Release checklist, changelog, versioning.
+- Then: the presentation website.
+
+## v2 (after the first release)
+
+- Live progress (step 12/28) from the ComfyUI websocket as MCP progress notifications.
+  Whether Bionic displays them is unverified and must be tested first.
+- Display instructions adapted to each MCP client (today they assume Bionic's `attach_file`).
+- Several workflow profiles selectable per call.
+- Linux and macOS launchers.
+
+## Open decisions
+
+| Decision | Options |
+|---|---|
+| Tray implementation | `pystray` + `Pillow` (two dependencies, simple) vs. plain Windows API through `ctypes` (no dependency, more code) |
+| Distribution channel | PyPI + `pipx`/`uv`, or GitHub releases only |
+| Public name | `comfyui-image-server` (current) vs. `comfyui-mcp` (used in this document) |

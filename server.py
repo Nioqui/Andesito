@@ -1,0 +1,445 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import copy
+import io
+import json
+import logging
+import logging.handlers
+import os
+import sys
+import struct
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from concurrent.futures import Future, ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+import anyio
+from mcp.server import MCPServer
+from mcp.server.stdio import stdio_server
+from mcp_types import CallToolResult, ImageContent, TextContent
+
+from comfyui_process import ManagedComfyUI, desktop_command
+
+
+ROOT = Path(__file__).resolve().parent
+WORKFLOW_PATH = ROOT / "ComfyUI-Workflows-API.json"
+OUTPUT_DIR = ROOT / "outputs"
+POSITIVE_NODE = "11"
+NEGATIVE_NODE = "12"
+SAVE_NODE = "16"
+COMFYUI_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
+HTTP_TIMEOUT_SECONDS = float(os.environ.get("COMFYUI_HTTP_TIMEOUT_SECONDS", "10"))
+GENERATION_TIMEOUT_SECONDS = float(os.environ.get("COMFYUI_TIMEOUT_SECONDS", "1800"))
+POLL_INTERVAL_SECONDS = 1.0
+# A finished result stays reusable for this long, so a client retry after an MCP
+# timeout or disconnect returns the same image instead of generating again.
+RESULT_REUSE_SECONDS = float(os.environ.get("COMFYUI_RESULT_REUSE_SECONDS", "3600"))
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+# Headless ComfyUI on demand: started when the API is down, stopped after this idle time.
+AUTOSTART = os.environ.get("COMFYUI_AUTOSTART", "1").strip().lower() not in {"0", "false", "no", "off"}
+IDLE_SHUTDOWN_SECONDS = float(os.environ.get("COMFYUI_IDLE_SHUTDOWN_SECONDS", "300"))
+STARTUP_TIMEOUT_SECONDS = float(os.environ.get("COMFYUI_STARTUP_TIMEOUT_SECONDS", "300"))
+
+LOG_PATH = ROOT / "logs" / "server.log"
+
+
+def _configure_logging() -> None:
+    """Log to a project file; only errors reach stderr.
+
+    stdout carries MCP protocol messages only. MCP clients may pipe stderr without
+    draining it, so verbose stderr logging could eventually block the server.
+    """
+    formatter = logging.Formatter("%(asctime)s %(process)d %(levelname)s %(name)s %(message)s")
+    handlers: list[logging.Handler] = []
+    try:
+        LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        handlers.append(logging.handlers.RotatingFileHandler(LOG_PATH, maxBytes=1_000_000, backupCount=3,
+                                                             encoding="utf-8"))
+    except OSError:
+        pass  # logging must never prevent the server from starting
+    errors = logging.StreamHandler(sys.stderr)
+    errors.setLevel(logging.ERROR)
+    handlers.append(errors)
+    for handler in handlers:
+        handler.setFormatter(formatter)
+    # force=True: importing the MCP SDK already installs a root stderr handler.
+    logging.basicConfig(level=logging.INFO, handlers=handlers, force=True)
+
+
+logger = logging.getLogger("comfyui_mcp")
+server = MCPServer("ComfyUI Image Server")
+executor = ThreadPoolExecutor(thread_name_prefix="comfyui-generation")
+# (positive_prompt, negative_prompt) -> (future, finished_at or None)
+_jobs: dict[tuple[str, str], tuple[Future[dict[str, Any]], float | None]] = {}
+_jobs_lock = threading.Lock()
+# prompt_ids submitted to ComfyUI whose result this process is still waiting for
+_pending_prompt_ids: set[str] = set()
+
+
+class WorkflowError(ValueError):
+    """The configured workflow does not match the verified API workflow contract."""
+
+
+def validate_api_workflow(workflow: Any) -> dict[str, Any]:
+    if not isinstance(workflow, dict) or not workflow:
+        raise WorkflowError("Workflow must be a non-empty ComfyUI API prompt object.")
+    for node_id, node in workflow.items():
+        if not isinstance(node, dict) or not isinstance(node.get("class_type"), str) or not isinstance(node.get("inputs"), dict):
+            raise WorkflowError(f"Node {node_id!r} is not in ComfyUI API format (expected class_type and inputs).")
+    for node_id, expected in ((POSITIVE_NODE, "CLIPTextEncode"), (NEGATIVE_NODE, "CLIPTextEncode"), (SAVE_NODE, "SaveImageAdvanced")):
+        node = workflow.get(node_id)
+        if node is None or node.get("class_type") != expected:
+            raise WorkflowError(f"Verified workflow node {node_id} must be {expected}.")
+    if "text" not in workflow[POSITIVE_NODE]["inputs"] or "text" not in workflow[NEGATIVE_NODE]["inputs"]:
+        raise WorkflowError("Verified prompt nodes must each contain a text input.")
+    return workflow
+
+
+def load_workflow() -> dict[str, Any]:
+    try:
+        with WORKFLOW_PATH.open("r", encoding="utf-8") as handle:
+            return validate_api_workflow(json.load(handle))
+    except OSError as exc:
+        raise WorkflowError(f"Cannot read verified workflow {WORKFLOW_PATH}: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise WorkflowError(f"Workflow is not valid JSON: {exc}") from exc
+
+
+def prepare_workflow(workflow: dict[str, Any], positive_prompt: str, negative_prompt: str = "") -> dict[str, Any]:
+    validate_api_workflow(workflow)
+    if not isinstance(positive_prompt, str) or not positive_prompt.strip():
+        raise ValueError("positive_prompt must be a non-empty string.")
+    if not isinstance(negative_prompt, str):
+        raise ValueError("negative_prompt must be a string when provided.")
+    result = copy.deepcopy(workflow)
+    result[POSITIVE_NODE]["inputs"]["text"] = positive_prompt
+    result[NEGATIVE_NODE]["inputs"]["text"] = negative_prompt
+    return result
+
+
+def images_for_save_node(history: dict[str, Any], node_id: str) -> list[dict[str, Any]]:
+    outputs = history.get("outputs", {})
+    node_output = outputs.get(node_id, {}) if isinstance(outputs, dict) else {}
+    images = node_output.get("images", []) if isinstance(node_output, dict) else []
+    if not isinstance(images, list) or not images or any(not isinstance(item, dict) or not item.get("filename") for item in images):
+        raise RuntimeError(f"Completed execution has no image metadata from SaveImage node {node_id}.")
+    return images
+
+
+def validate_png(data: bytes) -> tuple[int, int]:
+    """Check PNG signature, IHDR header and IEND trailer; return (width, height)."""
+    if len(data) < 45 or not data.startswith(PNG_SIGNATURE) or data[12:16] != b"IHDR":
+        raise RuntimeError("Image data is not a valid PNG (bad signature or header).")
+    width, height = struct.unpack(">II", data[16:24])
+    if width == 0 or height == 0:
+        raise RuntimeError("PNG header reports zero dimensions.")
+    if data[-12:-4] != b"\x00\x00\x00\x00IEND":
+        raise RuntimeError("PNG is truncated (missing IEND trailer).")
+    return width, height
+
+
+def _request_json(path: str, *, method: str = "GET", payload: dict[str, Any] | None = None) -> Any:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    request = urllib.request.Request(COMFYUI_URL + path, data=data, method=method,
+                                     headers={"Content-Type": "application/json"} if data else {})
+    try:
+        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"ComfyUI API request {method} {path} failed: {exc}") from exc
+
+
+def _download_image(metadata: dict[str, Any], prompt_id: str) -> Path:
+    filename = Path(str(metadata["filename"])).name
+    if not filename or filename in {".", ".."}:
+        raise RuntimeError("ComfyUI returned an invalid image filename.")
+    params = urllib.parse.urlencode({
+        "filename": metadata["filename"],
+        "subfolder": metadata.get("subfolder", ""),
+        "type": metadata.get("type", "output"),
+    })
+    request = urllib.request.Request(f"{COMFYUI_URL}/view?{params}")
+    try:
+        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
+            image_data = response.read()
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise RuntimeError(f"Could not retrieve ComfyUI image {filename}: {exc}") from exc
+    if not image_data:
+        raise RuntimeError(f"ComfyUI returned an empty image for {filename}.")
+    if filename.lower().endswith(".png"):
+        validate_png(image_data)
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    destination = OUTPUT_DIR / filename
+    if destination.exists():
+        destination = OUTPUT_DIR / f"{prompt_id}_{filename}"
+    temporary = destination.with_name(destination.name + ".part")
+    try:
+        temporary.write_bytes(image_data)
+        temporary.replace(destination)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+    if not destination.is_file() or destination.stat().st_size != len(image_data):
+        raise RuntimeError(f"Saved image verification failed for {destination}.")
+    return destination
+
+
+def _summarize_failures(failures: list[Any]) -> str:
+    """Keep node, type and message only; ComfyUI also sends tensors and tracebacks."""
+    parts = []
+    for message in failures:
+        detail = message[1] if len(message) > 1 and isinstance(message[1], dict) else {}
+        text = str(detail.get("exception_message", "")).strip().splitlines()
+        parts.append(f"node {detail.get('node_id', '?')} ({detail.get('node_type', '?')}) "
+                     f"{detail.get('exception_type', 'error')}: {text[0][:300] if text else 'no message'}")
+    return "; ".join(parts) or "execution reported status error"
+
+
+def _api_reachable() -> bool:
+    try:
+        with urllib.request.urlopen(COMFYUI_URL + "/system_stats", timeout=2) as response:
+            return response.status == 200
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
+
+
+def _build_comfy_manager() -> ManagedComfyUI:
+    found = desktop_command(dict(os.environ), port=urllib.parse.urlsplit(COMFYUI_URL).port or 8188) \
+        if AUTOSTART else None
+    command, cwd = found if found else (None, None)
+    return ManagedComfyUI(command=command, cwd=cwd, log_path=ROOT / "logs" / "comfyui.log",
+                          is_reachable=_api_reachable, idle_seconds=IDLE_SHUTDOWN_SECONDS,
+                          startup_timeout=STARTUP_TIMEOUT_SECONDS)
+
+
+comfy = _build_comfy_manager()
+
+
+def _execute_generation(positive_prompt: str, negative_prompt: str) -> dict[str, Any]:
+    workflow = prepare_workflow(load_workflow(), positive_prompt, negative_prompt)
+    with comfy.session():  # starts ComfyUI if needed; idle countdown begins when this ends
+        return _submit_and_wait(workflow)
+
+
+def _submit_and_wait(workflow: dict[str, Any]) -> dict[str, Any]:
+    submitted = _request_json("/prompt", method="POST", payload={"prompt": workflow, "client_id": str(uuid.uuid4())})
+    prompt_id = submitted.get("prompt_id") if isinstance(submitted, dict) else None
+    if not isinstance(prompt_id, str) or not prompt_id:
+        raise RuntimeError(f"ComfyUI did not return a prompt_id: {submitted!r}")
+    logger.info("Submitted ComfyUI prompt_id=%s", prompt_id)
+    _pending_prompt_ids.add(prompt_id)
+    try:
+        return _wait_and_collect(prompt_id)
+    finally:
+        _pending_prompt_ids.discard(prompt_id)
+
+
+def _wait_and_collect(prompt_id: str) -> dict[str, Any]:
+    deadline = time.monotonic() + GENERATION_TIMEOUT_SECONDS
+    history: dict[str, Any] | None = None
+    while time.monotonic() < deadline:
+        try:
+            result = _request_json("/history/" + urllib.parse.quote(prompt_id, safe=""))
+        except RuntimeError as exc:
+            # Transient API failure: keep waiting for this prompt_id; never resubmit.
+            logger.warning("History poll for prompt_id=%s failed, retrying: %s", prompt_id, exc)
+            time.sleep(POLL_INTERVAL_SECONDS)
+            continue
+        history = result.get(prompt_id) if isinstance(result, dict) else None
+        if isinstance(history, dict):
+            status = history.get("status", {})
+            messages = status.get("messages", []) if isinstance(status, dict) else []
+            failures = [message for message in messages if isinstance(message, (list, tuple)) and message and message[0] == "execution_error"]
+            if failures or (isinstance(status, dict) and status.get("status_str") == "error"):
+                raise RuntimeError(f"ComfyUI execution failed for prompt_id={prompt_id}: {_summarize_failures(failures)}")
+            if isinstance(status, dict) and status.get("completed"):
+                break
+        time.sleep(POLL_INTERVAL_SECONDS)
+    else:
+        raise TimeoutError(f"ComfyUI prompt_id={prompt_id} did not complete within {GENERATION_TIMEOUT_SECONDS:g} seconds; generation was not cancelled.")
+    assert history is not None
+    images = images_for_save_node(history, SAVE_NODE)
+    saved = [_download_image(image, prompt_id) for image in images]
+    return {"success": True, "prompt_id": prompt_id, "saved_images": [str(path) for path in saved],
+            "save_node_id": SAVE_NODE, "image_metadata": images}
+
+
+@server.tool()
+def check_comfyui() -> dict[str, Any]:
+    """Check whether the configured local ComfyUI API is reachable; never generates an image."""
+    try:
+        info = _request_json("/system_stats")
+        return {"reachable": True, "url": COMFYUI_URL, "system_stats": info}
+    except Exception as exc:
+        logger.warning("ComfyUI health check failed: %s", exc)
+        result = {"reachable": False, "url": COMFYUI_URL, "error": str(exc), "autostart": comfy.autostart}
+        if comfy.autostart:
+            result["message"] = "ComfyUI is not running; generate_image will start it automatically."
+        return result
+
+
+def _job_finished(key: tuple[str, str], future: Future[dict[str, Any]]) -> None:
+    with _jobs_lock:
+        if _jobs.get(key, (None,))[0] is not future:
+            return
+        if future.exception() is not None:
+            del _jobs[key]  # failures are never reused; a retry submits again
+        else:
+            _jobs[key] = (future, time.monotonic())
+
+
+def _submit_or_join(positive_prompt: str, negative_prompt: str) -> Future[dict[str, Any]]:
+    """Return the in-flight or recently finished job for these prompts, or start exactly one."""
+    key = (positive_prompt, negative_prompt)
+    now = time.monotonic()
+    with _jobs_lock:
+        for stale in [k for k, (_, done_at) in _jobs.items() if done_at is not None and now - done_at > RESULT_REUSE_SECONDS]:
+            del _jobs[stale]
+        existing = _jobs.get(key)
+        if existing is not None:
+            logger.info("Reusing existing generation job for identical prompts.")
+            return existing[0]
+        future = executor.submit(_execute_generation, positive_prompt, negative_prompt)
+        _jobs[key] = (future, None)
+    future.add_done_callback(lambda done: _job_finished(key, done))
+    return future
+
+
+def _error_result(message: str) -> CallToolResult:
+    return CallToolResult(content=[TextContent(type="text", text=json.dumps({"success": False, "error": message}))],
+                          is_error=True)
+
+
+def _success_result(result: dict[str, Any]) -> CallToolResult:
+    content: list[Any] = []
+    images = []
+    for saved in result["saved_images"]:
+        path = Path(saved)
+        data = path.read_bytes()  # re-read from disk: proves the saved file is what we return
+        width, height = validate_png(data) if path.suffix.lower() == ".png" else (None, None)
+        content.append(ImageContent(type="image", data=base64.b64encode(data).decode("ascii"), mime_type="image/png"
+                                    if path.suffix.lower() == ".png" else f"image/{path.suffix.lstrip('.').lower()}"))
+        images.append({"path": str(path), "bytes": len(data), "width": width, "height": height})
+    paths = ", ".join(image["path"] for image in images)
+    # Some clients (LM Studio Bionic) never render tool images or local paths in chat;
+    # they only render markdown returned by their own attach_file tool.
+    metadata = {
+        "display_instructions": f"To show the image to the user, call attach_file with path {paths} "
+                                "and put the markdown it returns in your reply.",
+        **result,
+        "images": images,
+    }
+    content.append(TextContent(type="text", text=json.dumps(metadata, ensure_ascii=False)))
+    return CallToolResult(content=content, structured_content=metadata)
+
+
+@server.tool()
+async def generate_image(positive_prompt: str, negative_prompt: str = "") -> CallToolResult:
+    """Generate one image with the fixed project workflow (only the two prompt texts change).
+
+    Waits for the exact ComfyUI prompt_id to finish, saves and verifies the PNG in outputs/,
+    and returns the image itself plus its path and metadata. No further tool calls are needed.
+    """
+    if not isinstance(positive_prompt, str) or not positive_prompt.strip():
+        return _error_result("positive_prompt must be a non-empty string.")
+    if not isinstance(negative_prompt, str):
+        return _error_result("negative_prompt must be a string when provided.")
+    future = _submit_or_join(positive_prompt, negative_prompt)
+    try:
+        # The wait is async and shielded: when the client disconnects, the server can stop
+        # waiting (and exit) without cancelling the job that is already running in ComfyUI.
+        result = await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(future)),
+                                        timeout=GENERATION_TIMEOUT_SECONDS + HTTP_TIMEOUT_SECONDS)
+        return _success_result(result)
+    except asyncio.TimeoutError:
+        logger.warning("MCP wait ended before generation completed; background job continues.")
+        return _error_result("The MCP wait timed out; ComfyUI generation was not cancelled. Calling generate_image "
+                             "again with the same prompts returns this same job instead of starting a new one.")
+    except Exception as exc:
+        logger.error("Image generation failed: %s", exc)
+        return _error_result(str(exc))
+
+
+class _StdinLines:
+    """Line source for stdio_server that reports when the client closes stdin."""
+
+    def __init__(self, on_eof: Any, source: Any = None) -> None:
+        self._on_eof = on_eof
+        self._source = source or anyio.wrap_file(io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8",
+                                                                  errors="replace"))
+
+    def __aiter__(self) -> Any:
+        return self._lines()
+
+    async def _lines(self) -> Any:
+        async for line in self._source:
+            yield line
+        self._on_eof()
+
+
+async def _serve_stdio() -> None:
+    """Same as MCPServer.run_stdio_async (mcp==2.3.0), but stdin EOF ends the server at once.
+
+    The SDK otherwise waits for in-flight tool calls (up to the generation timeout) after the
+    client disconnects, so the client would have to force-kill the process.
+    """
+    lowlevel = server._lowlevel_server
+    with anyio.CancelScope() as scope:
+        def stdin_closed() -> None:
+            logger.info("MCP client closed stdin; stopping without waiting for in-flight tool calls.")
+            scope.cancel()
+
+        async with stdio_server(stdin=_StdinLines(stdin_closed)) as (read_stream, write_stream):
+            await lowlevel.run(read_stream, write_stream, lowlevel.create_initialization_options())
+
+
+def _run_stdio() -> None:
+    if hasattr(server, "_lowlevel_server"):
+        anyio.run(_serve_stdio)
+    else:  # SDK internals changed: standard behaviour (exits once in-flight calls finish)
+        logger.warning("MCP SDK layout changed; using server.run(), which waits for in-flight calls on disconnect.")
+        server.run(transport="stdio")
+
+
+def main() -> None:
+    """Run over stdio until the client closes stdin, then exit at once.
+
+    The client (e.g. LM Studio Bionic) spawns this process on connect and ends stdin on
+    disconnect. Waiting for in-flight generations would block exit until the client
+    force-kills us, so we exit immediately instead. ComfyUI is a separate process and
+    keeps running any submitted prompt; its image stays in ComfyUI's own output folder.
+    """
+    _configure_logging()
+    logger.info("MCP server starting (pid=%s, python=%s, comfyui=%s)", os.getpid(), sys.executable, COMFYUI_URL)
+    code = 0
+    try:
+        _run_stdio()
+        logger.info("MCP stdio session ended; shutting down.")
+    except KeyboardInterrupt:
+        logger.info("Interrupted; shutting down.")
+    except BaseException as exc:
+        logger.error("MCP server stopped with an error: %r", exc)
+        code = 1
+    pending = sorted(_pending_prompt_ids)
+    if pending:
+        logger.warning("Exiting with ComfyUI prompts still running (not cancelled; output stays in ComfyUI's "
+                       "output folder): %s", ", ".join(pending))
+    try:
+        comfy.shutdown("MCP server exiting")  # only a ComfyUI this server started; never an external one
+    except Exception as exc:
+        logger.error("Could not stop managed ComfyUI: %r", exc)
+    logger.info("MCP server exited (pid=%s, code=%s)", os.getpid(), code)
+    logging.shutdown()
+    # os._exit skips joining executor threads that are waiting on ComfyUI.
+    os._exit(code)
+
+
+if __name__ == "__main__":
+    main()

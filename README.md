@@ -1,0 +1,56 @@
+# ComfyUI Image Server
+
+A local stdio MCP server exposing only `check_comfyui` and `generate_image`. It uses the existing `ComfyUI-Workflows-API.json` API prompt unchanged on disk. The only workflow inputs edited in memory are the verified positive text node `11` and negative text node `12`; image metadata is read from verified SaveImage node `16`.
+
+## Setup
+
+From this directory, create and populate the isolated environment:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install --no-deps -e .
+```
+
+The last command creates `.venv\Scripts\comfyui-image-server.exe`, a zero-argument launcher for `server:main` (editable: it always runs this folder's `server.py`). Use it in MCP clients whose configuration has a single command field and spawn without a shell, such as LM Studio Bionic.
+
+The server uses `COMFYUI_URL` (default `http://127.0.0.1:8188`), `COMFYUI_HTTP_TIMEOUT_SECONDS` (default `10` per API request), and `COMFYUI_TIMEOUT_SECONDS` (default `1800` for a generation). Set them in the MCP entry if your ComfyUI address or timeout differs. It never calls ComfyUI's interrupt/cancel endpoint.
+
+## Lifecycle
+
+The MCP client starts the process when it connects (stdio; there is no daemon to start by hand) and ends it by closing stdin. On stdin EOF the server stops at once with exit code 0, even while a generation is in flight: it does not wait for it, and it does not cancel it. ComfyUI is a separate process and finishes the prompt; the image then stays in ComfyUI's own output folder, and the log lists the `prompt_id`s that were still running. The server never starts or stops ComfyUI.
+
+stdout carries only MCP messages. Logs go to `logs/server.log` (rotating, 1 MB x 3); only errors are also written to stderr, because a client may pipe stderr without reading it.
+
+## LM Studio Bionic
+
+Bionic keeps its own MCP list (not LM Studio's `mcp.json`) and spawns stdio servers with `shell: false`, using the command field verbatim. Add a new stdio server with:
+
+| Field | Value |
+|---|---|
+| Command | `C:\Users\Nioqui\Documents\ComfyUI\.venv\Scripts\comfyui-image-server.exe` |
+| Working directory | `C:\Users\Nioqui\Documents\ComfyUI` |
+| Environment | `COMFYUI_URL` = `http://127.0.0.1:8188`, `COMFYUI_TIMEOUT_SECONDS` = `1800` |
+
+Bionic passes MCP `ImageContent` to the model (it does not render it in chat) and, for privacy, does not render images from local paths or URLs. An image is shown only when the model calls Bionic's `attach_file` tool with the file path and puts the returned markdown in its reply. The text result therefore includes `display_instructions` naming the saved path.
+
+Putting `python.exe server.py` in the single command field fails ("connection closed"): without a shell, Windows looks for an executable with that whole name.
+
+The server uses stdio transport. `check_comfyui` checks `/system_stats` without generating. `generate_image` accepts `positive_prompt` and optional `negative_prompt`, submits once, polls that exact `prompt_id`, retrieves output metadata from node `16`, downloads the returned image, verifies the saved PNG (signature, IHDR, IEND, size on disk) and returns:
+
+- one MCP `ImageContent` block per image (`image/png`, base64, re-read from the saved file), so the client can display it directly;
+- one `TextContent` block (and `structuredContent`) with `prompt_id`, `saved_images` paths, `images` (path, bytes, width, height) and the ComfyUI `image_metadata`.
+
+Failures return `isError: true` with a short summary (node, type, message). Generated files are stored in `outputs/`.
+
+Duplicate protection: a call with the same prompts as a job that is still running joins that job instead of submitting again, and a successful result is reused for `COMFYUI_RESULT_REUSE_SECONDS` (default `3600`), so a client retry after a timeout or disconnect returns the same image. Failed jobs are never reused. Transient API errors while polling `/history` do not abort the wait.
+
+## Tests
+
+Run deterministic workflow tests with:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+Live MCP and ComfyUI generation checks require the local ComfyUI API to be running.
