@@ -377,5 +377,48 @@ class PollingTests(unittest.TestCase):
         self.assertEqual(sum(1 for call in request.call_args_list if call.args[0] == "/prompt"), 1)
 
 
+class PromptRejectionTests(unittest.TestCase):
+    """ComfyUI answers HTTP 400 with structured errors when it rejects a prompt."""
+
+    def reject_with(self, body):
+        import io
+        import urllib.error
+        error = urllib.error.HTTPError("http://x/prompt", 400, "Bad Request", {}, io.BytesIO(json.dumps(body).encode()))
+        with mock.patch("urllib.request.urlopen", side_effect=error):
+            with self.assertRaises(RuntimeError) as caught:
+                server._request_json("/prompt", method="POST", payload={"prompt": {}})
+        return str(caught.exception)
+
+    def test_missing_custom_node_names_node_and_type(self):
+        message = self.reject_with({"error": {
+            "type": "missing_node_type", "message": "Node 'Unet Loader (GGUF)' not found. The custom node may not be installed.",
+            "details": "Node ID '#8'", "extra_info": {"node_id": "8", "class_type": "UnetLoaderGGUF"}}, "node_errors": {}})
+        self.assertIn("rejected the workflow", message)
+        self.assertIn("UnetLoaderGGUF", message)
+        self.assertIn("node 8", message)
+        self.assertIn("may not be installed", message)
+
+    def test_missing_model_lists_each_node_error(self):
+        message = self.reject_with({
+            "error": {"type": "prompt_outputs_failed_validation", "message": "Prompt outputs failed validation",
+                      "details": "", "extra_info": {}},
+            "node_errors": {"10": {"class_type": "VAELoader", "dependent_outputs": ["16"], "errors": [
+                {"type": "value_not_in_list", "message": "Value not in list",
+                 "details": "vae_name: 'missing.safetensors' not in (list of length 3)",
+                 "extra_info": {"input_name": "vae_name"}}]}}})
+        self.assertIn("node 10 (VAELoader)", message)
+        self.assertIn("vae_name: 'missing.safetensors' not in", message)
+        self.assertIn("Value not in list", message)
+
+    def test_other_http_errors_keep_status(self):
+        import io
+        import urllib.error
+        error = urllib.error.HTTPError("http://x/history", 500, "Server Error", {}, io.BytesIO(b"boom"))
+        with mock.patch("urllib.request.urlopen", side_effect=error):
+            with self.assertRaises(RuntimeError) as caught:
+                server._request_json("/history/x")
+        self.assertIn("500", str(caught.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

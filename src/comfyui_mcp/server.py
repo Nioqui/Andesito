@@ -154,8 +154,37 @@ def _request_json(path: str, *, method: str = "GET", payload: dict[str, Any] | N
     try:
         with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
             return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        rejection = _summarize_prompt_rejection(exc) if exc.code == 400 else None
+        if rejection:
+            raise RuntimeError(f"ComfyUI rejected the workflow before running it: {rejection}") from exc
+        raise RuntimeError(f"ComfyUI API request {method} {path} failed: {exc}") from exc
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
         raise RuntimeError(f"ComfyUI API request {method} {path} failed: {exc}") from exc
+
+
+def _summarize_prompt_rejection(error: urllib.error.HTTPError) -> str | None:
+    """Turn ComfyUI's validation body ({error, node_errors}) into one readable line per problem."""
+    try:
+        body = json.loads(error.read().decode("utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(body, dict):
+        return None
+    problems: list[str] = []
+    for node_id, node_error in (body.get("node_errors") or {}).items():
+        if not isinstance(node_error, dict):
+            continue
+        for item in node_error.get("errors") or []:
+            if isinstance(item, dict):
+                detail = f": {item['details']}" if item.get("details") else ""
+                problems.append(f"node {node_id} ({node_error.get('class_type', '?')}) {item.get('message', 'invalid')}{detail}")
+    top = body.get("error")
+    if isinstance(top, dict) and (not problems or top.get("type") != "prompt_outputs_failed_validation"):
+        extra = top.get("extra_info") if isinstance(top.get("extra_info"), dict) else {}
+        where = f"node {extra['node_id']} ({extra.get('class_type')}): " if extra.get("node_id") else ""
+        problems.insert(0, f"{where}{top.get('message', 'invalid prompt')}")
+    return "; ".join(problems) or None
 
 
 def _download_image(metadata: dict[str, Any], prompt_id: str) -> Path:
