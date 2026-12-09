@@ -3,8 +3,8 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from comfyui_mcp.config import Settings
-from comfyui_mcp.runtime.launchers import LauncherError, launch_command
+from andesito.config import Settings
+from andesito.runtime.launchers import LauncherError, launch_command
 
 
 def touch(path: Path) -> Path:

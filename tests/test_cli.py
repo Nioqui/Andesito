@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from comfyui_mcp import cli
+from andesito import cli
 
 
 def sd_workflow():
@@ -33,7 +33,7 @@ class CliTestCase(unittest.TestCase):
         self.tmp = Path(tmp.name)
         self.home = self.tmp / "home"
         # Empty LOCALAPPDATA/APPDATA: no real ComfyUI Desktop is ever detected by these tests.
-        self.env = {"COMFYUI_MCP_HOME": str(self.home), "LOCALAPPDATA": str(self.tmp / "Local"),
+        self.env = {"ANDESITO_HOME": str(self.home), "LOCALAPPDATA": str(self.tmp / "Local"),
                     "APPDATA": str(self.tmp / "Roaming")}
 
     def run_cli(self, *argv, env=None):
@@ -144,8 +144,8 @@ class InitTests(CliTestCase):
         self.assertEqual((config["launcher"], config["comfyui_path"]), ("portable", str(portable)))
         self.assertEqual(config["comfyui_url"], "http://127.0.0.1:8190")
         self.assertEqual(config["workflow"], str(Path("workflows") / "my-workflow.json"))
-        self.assertIn("comfyui-mcp doctor", out)
-        self.assertIn("comfyui-mcp client-config", out)
+        self.assertIn("andesito doctor", out)
+        self.assertIn("andesito client-config", out)
 
     def test_init_infers_manual_install_from_main_py(self):
         folder = self.tmp / "ComfyUI"
@@ -165,7 +165,7 @@ class InitTests(CliTestCase):
     def test_init_without_workflow_warns_that_one_is_needed(self):
         code, out = self.run_cli("init", "--launcher", "none")
         self.assertEqual(code, 0)
-        self.assertIn("comfyui-mcp workflow add", out)
+        self.assertIn("andesito workflow add", out)
 
 
 class DoctorTests(CliTestCase):
@@ -262,7 +262,7 @@ class TrayCommandTests(CliTestCase):
             calls.append(kwargs)
             self.assertTrue((self.home / "state" / "tray.pid").is_file())
 
-        with mock.patch("comfyui_mcp.tray.run_tray", side_effect=fake_run_tray), \
+        with mock.patch("andesito.tray.run_tray", side_effect=fake_run_tray), \
                 mock.patch.object(cli, "_reachable", return_value=False):
             code, out = self.run_cli("tray", "--interval", "5")
         self.assertEqual(code, 0, out)
@@ -275,7 +275,7 @@ class TrayCommandTests(CliTestCase):
         import os
         (self.home / "state").mkdir(parents=True)
         (self.home / "state" / "tray.pid").write_text(str(os.getpid()), encoding="utf-8")
-        with mock.patch("comfyui_mcp.tray.run_tray") as run_tray:
+        with mock.patch("andesito.tray.run_tray") as run_tray:
             code, out = self.run_cli("tray")
         self.assertEqual(code, 1)
         self.assertIn("already running", out)
@@ -293,21 +293,21 @@ class ClientConfigTests(CliTestCase):
     def test_bionic_lists_the_fields_to_fill(self):
         code, out = self.run_cli("client-config", "bionic")
         self.assertEqual(code, 0)
-        self.assertIn("comfyui-image-server", out)
+        self.assertIn("andesito-server", out)
         self.assertIn("1900000", out)  # request timeout: generation timeout + margin, in ms
         self.assertIn(str(self.home), out)
 
     def test_custom_home_is_passed_to_the_client(self):
         code, out = self.run_cli("client-config", "bionic")
-        self.assertIn(f"COMFYUI_MCP_HOME = {self.home}", out)
+        self.assertIn(f"ANDESITO_HOME = {self.home}", out)
         code, out = self.run_cli("client-config", "claude")
-        server = json.loads(out[out.index("{"):out.rindex("}") + 1])["mcpServers"]["comfyui-image"]
-        self.assertEqual(server["env"], {"COMFYUI_MCP_HOME": str(self.home)})
+        server = json.loads(out[out.index("{"):out.rindex("}") + 1])["mcpServers"]["andesito"]
+        self.assertEqual(server["env"], {"ANDESITO_HOME": str(self.home)})
 
     def test_default_home_needs_no_environment(self):
-        env = {key: value for key, value in self.env.items() if key != "COMFYUI_MCP_HOME"}
+        env = {key: value for key, value in self.env.items() if key != "ANDESITO_HOME"}
         code, out = self.run_cli("client-config", "claude", env=env)
-        server = json.loads(out[out.index("{"):out.rindex("}") + 1])["mcpServers"]["comfyui-image"]
+        server = json.loads(out[out.index("{"):out.rindex("}") + 1])["mcpServers"]["andesito"]
         self.assertNotIn("env", server)
         self.assertIn("(none;", self.run_cli("client-config", "bionic", env=env)[1])
 
@@ -317,8 +317,8 @@ class ClientConfigTests(CliTestCase):
                 code, out = self.run_cli("client-config", client)
                 self.assertEqual(code, 0)
                 block = out[out.index("{"):out.rindex("}") + 1]
-                server = json.loads(block)["mcpServers"]["comfyui-image"]
-                self.assertIn("comfyui-image-server", server["command"])
+                server = json.loads(block)["mcpServers"]["andesito"]
+                self.assertIn("andesito-server", server["command"])
                 self.assertEqual(server["args"], [])
 
 

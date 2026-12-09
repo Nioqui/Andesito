@@ -1,6 +1,6 @@
 import unittest
 
-from comfyui_mcp.tray import COLORS, Watcher, dot_image
+from andesito.tray import COLORS, Watcher, dot_image
 
 
 class WatcherTests(unittest.TestCase):

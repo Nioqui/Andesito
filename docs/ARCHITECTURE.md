@@ -1,6 +1,6 @@
 # Architecture
 
-Target structure for v1.0. Phase 0 moved the code into `src/comfyui_mcp/` (`server.py`,
+Target structure for v1.0. Phase 0 moved the code into `src/andesito/` (`server.py`,
 `runtime/manager.py`); later phases of the [roadmap](ROADMAP.md) split it into this layout
 as each area is touched.
 
@@ -19,8 +19,8 @@ as each area is touched.
 ## Package layout
 
 ```
-src/comfyui_mcp/
-  __main__.py              # python -m comfyui_mcp → CLI
+src/andesito/
+  __main__.py              # python -m andesito → CLI
   config.py                # Settings, config.json + environment overrides, home folder (done)
   workflow/
     load.py                # read + validate API format, reject UI format with guidance
@@ -79,7 +79,7 @@ config is read by every layer; nothing imports cli, mcp, or tray.
 ```
 MCP server ── writes every few seconds ──► state.json ◄── reads ── tray app (dot + notifications)
                                                ▲
-                                               └──────── reads ── comfyui-mcp status
+                                               └──────── reads ── andesito status
 ```
 
 The state file holds the server pid and a heartbeat time. A reader shows red when the pid

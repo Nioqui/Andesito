@@ -1,4 +1,4 @@
-"""`comfyui-mcp` command line: set up, diagnose, and run the ComfyUI MCP server."""
+"""`andesito` command line: set up, diagnose, and run the Andesito server."""
 from __future__ import annotations
 
 import argparse
@@ -15,12 +15,12 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Mapping, TextIO
 
-from comfyui_mcp import __version__
-from comfyui_mcp.config import LAUNCHERS, ConfigError, Settings, home_dir, load_settings, update_config
-from comfyui_mcp.runtime.launchers import LauncherError, launch_command
-from comfyui_mcp.workflow import Roles, WorkflowError, detect_roles, load_workflow, parse_node_overrides, preflight
+from andesito import __version__
+from andesito.config import LAUNCHERS, ConfigError, Settings, home_dir, load_settings, update_config
+from andesito.runtime.launchers import LauncherError, launch_command
+from andesito.workflow import Roles, WorkflowError, detect_roles, load_workflow, parse_node_overrides, preflight
 
-SERVER_SCRIPT = "comfyui-image-server"
+SERVER_SCRIPT = "andesito-server"
 
 
 def run() -> None:
@@ -61,9 +61,9 @@ class _Context:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="comfyui-mcp", description="Generate images with your own ComfyUI "
+    parser = argparse.ArgumentParser(prog="andesito", description="Generate images with your own ComfyUI "
                                      "workflow from any MCP client.")
-    parser.add_argument("--version", action="version", version=f"comfyui-mcp {__version__}")
+    parser.add_argument("--version", action="version", version=f"andesito {__version__}")
     commands = parser.add_subparsers(title="commands", metavar="<command>")
 
     init = commands.add_parser("init", help="detect ComfyUI, import a workflow and write the config")
@@ -167,7 +167,7 @@ def _workflow_list(context: _Context, args: argparse.Namespace) -> int:
     folder = context.home / "workflows"
     files = sorted(folder.glob("*.json")) if folder.is_dir() else []
     if not files:
-        context.say("No imported workflows. Import one with: comfyui-mcp workflow add <file.json>")
+        context.say("No imported workflows. Import one with: andesito workflow add <file.json>")
     for path in files:
         marker = "*" if settings.workflow and Path(settings.workflow) == path else " "
         context.say(f"{marker} {path.stem}")
@@ -192,7 +192,7 @@ def _workflow_use(context: _Context, args: argparse.Namespace) -> int:
 def _workflow_show(context: _Context, args: argparse.Namespace) -> int:
     settings = context.settings()
     if settings.workflow is None:
-        context.say("No workflow configured. Import one with: comfyui-mcp workflow add <file.json>")
+        context.say("No workflow configured. Import one with: andesito workflow add <file.json>")
         return 1
     workflow, roles = _inspect_workflow(settings.workflow, settings.workflow_nodes)
     context.say(f"Active workflow: {settings.workflow} ({len(workflow)} nodes)")
@@ -243,8 +243,8 @@ def _init(context: _Context, args: argparse.Namespace) -> int:
         context.say("ComfyUI will not be started automatically: keep it running yourself, or rerun init with "
                     "--comfyui-path <ComfyUI folder>.")
     if settings.workflow is None:
-        context.say("No workflow yet. Import one with: comfyui-mcp workflow add <file.json>")
-    context.say("Next: run `comfyui-mcp doctor`, then `comfyui-mcp client-config bionic|claude|cursor`.")
+        context.say("No workflow yet. Import one with: andesito workflow add <file.json>")
+    context.say("Next: run `andesito doctor`, then `andesito client-config bionic|claude|cursor`.")
     return 0
 
 
@@ -279,7 +279,7 @@ def _doctor(context: _Context, args: argparse.Namespace) -> int:
 
     workflow = None
     if settings.workflow is None:
-        report("fail", "workflow: No workflow configured. Import one with: comfyui-mcp workflow add <file.json>")
+        report("fail", "workflow: No workflow configured. Import one with: andesito workflow add <file.json>")
     else:
         try:
             workflow, roles = _inspect_workflow(settings.workflow, settings.workflow_nodes)
@@ -308,7 +308,7 @@ def _doctor(context: _Context, args: argparse.Namespace) -> int:
         reachable = False
 
     if not reachable and args.start and command:
-        from comfyui_mcp.runtime.manager import ComfyUIStartError, ManagedComfyUI
+        from andesito.runtime.manager import ComfyUIStartError, ManagedComfyUI
 
         manager = ManagedComfyUI(command=command[0], cwd=command[1], log_path=settings.log_dir / "comfyui.log",
                                  is_reachable=lambda: _reachable(url), idle_seconds=1,
@@ -325,10 +325,10 @@ def _doctor(context: _Context, args: argparse.Namespace) -> int:
         _check_installed(report, url, settings, workflow)
     elif command:
         report("ok", f"ComfyUI: not running at {url}; it will be started on demand "
-                     "(run `comfyui-mcp doctor --start` to check nodes and models now)")
+                     "(run `andesito doctor --start` to check nodes and models now)")
     else:
         report("fail", f"ComfyUI: not running at {url}, and no launcher can start it. Start ComfyUI or run "
-                       "`comfyui-mcp init --comfyui-path <folder>`.")
+                       "`andesito init --comfyui-path <folder>`.")
 
     try:
         settings.output_dir.mkdir(parents=True, exist_ok=True)
@@ -368,7 +368,7 @@ def _check_installed(report: Any, url: str, settings: Settings, workflow: dict[s
 # --- status ---------------------------------------------------------------------------------
 
 def _status(context: _Context, args: argparse.Namespace) -> int:
-    from comfyui_mcp.status import read_states, summarize
+    from andesito.status import read_states, summarize
 
     settings = context.settings()
     states = read_states(settings.home / "state")
@@ -395,10 +395,10 @@ def _tray(context: _Context, args: argparse.Namespace) -> int:
         import pystray  # noqa: F401
     except ImportError:
         context.say("error: the tray needs pystray and Pillow. Install them with: "
-                    "pip install \"comfyui-image-server[tray]\" (or: pip install pystray Pillow)")
+                    "pip install \"andesito[tray]\" (or: pip install pystray Pillow)")
         return 1
-    from comfyui_mcp import tray
-    from comfyui_mcp.status import pid_alive, read_states, summarize
+    from andesito import tray
+    from andesito.status import pid_alive, read_states, summarize
 
     settings = context.settings()
     lock = settings.home / "state" / "tray.pid"
@@ -429,7 +429,7 @@ def _tray(context: _Context, args: argparse.Namespace) -> int:
 # --- serve and client-config ------------------------------------------------------------------
 
 def _serve(context: _Context, args: argparse.Namespace) -> int:
-    from comfyui_mcp.server import main as serve
+    from andesito.server import main as serve
 
     serve()
     return 0
@@ -447,17 +447,17 @@ def _client_config(context: _Context, args: argparse.Namespace) -> int:
     settings = context.settings()
     command = server_command()
     # A custom home folder must reach the server too, or it would read the default one.
-    env = {"COMFYUI_MCP_HOME": context.env["COMFYUI_MCP_HOME"]} if context.env.get("COMFYUI_MCP_HOME") else {}
+    env = {"ANDESITO_HOME": context.env["ANDESITO_HOME"]} if context.env.get("ANDESITO_HOME") else {}
     if args.client == "bionic":
         context.say("LM Studio Bionic: add a stdio MCP server with these values")
-        context.say("  Name:                 ComfyUI Image Server")
+        context.say("  Name:                 Andesito")
         context.say("  Description:          Generates images with your ComfyUI workflow. Returns the image, its "
                     "path and metadata.")
         context.say(f"  Command:              {command}")
         context.say("  Arguments:            (none)")
         context.say(f"  Working directory:    {settings.home}")
         if env:
-            context.say(f"  Environment:          COMFYUI_MCP_HOME = {env['COMFYUI_MCP_HOME']}")
+            context.say(f"  Environment:          ANDESITO_HOME = {env['ANDESITO_HOME']}")
         else:
             context.say(f"  Environment:          (none; settings come from {settings.config_path})")
         context.say(f"  Request timeout (ms): {int((settings.generation_timeout_seconds + 100) * 1000)}")
@@ -467,7 +467,7 @@ def _client_config(context: _Context, args: argparse.Namespace) -> int:
     entry: dict[str, Any] = {"command": command, "args": []}
     if env:
         entry["env"] = env
-    snippet = {"mcpServers": {"comfyui-image": entry}}
+    snippet = {"mcpServers": {"andesito": entry}}
     where = {"claude": "Claude Desktop: Settings > Developer > Edit Config (claude_desktop_config.json)",
              "cursor": "Cursor: ~/.cursor/mcp.json (all projects) or .cursor/mcp.json (one project)"}[args.client]
     context.say(f"Add this server to {where}:")

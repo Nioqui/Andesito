@@ -4,8 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Mapping
 
-from comfyui_mcp.config import Settings
-from comfyui_mcp.runtime.manager import desktop_command
+from andesito.config import Settings
+from andesito.runtime.manager import desktop_command
 
 _VENV_PYTHONS = (Path("venv/Scripts/python.exe"), Path(".venv/Scripts/python.exe"),
                  Path("venv/bin/python"), Path(".venv/bin/python"))

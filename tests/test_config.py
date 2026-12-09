@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from comfyui_mcp.config import ConfigError, home_dir, load_settings, update_config
+from andesito.config import ConfigError, home_dir, load_settings, update_config
 
 
 class ConfigTestCase(unittest.TestCase):
@@ -12,7 +12,7 @@ class ConfigTestCase(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
         self.home = self.tmp / "home"
-        self.env = {"COMFYUI_MCP_HOME": str(self.home)}
+        self.env = {"ANDESITO_HOME": str(self.home)}
 
     def write_config(self, data):
         self.home.mkdir(parents=True, exist_ok=True)
@@ -28,13 +28,13 @@ class ConfigTestCase(unittest.TestCase):
 
 class HomeDirTests(ConfigTestCase):
     def test_env_override_wins(self):
-        self.assertEqual(home_dir({"COMFYUI_MCP_HOME": "X:/mine"}), Path("X:/mine"))
+        self.assertEqual(home_dir({"ANDESITO_HOME": "X:/mine"}), Path("X:/mine"))
 
     def test_platform_defaults(self):
         self.assertEqual(home_dir({"APPDATA": "C:/Users/a/AppData/Roaming"}, platform="win32"),
-                         Path("C:/Users/a/AppData/Roaming/comfyui-mcp"))
-        self.assertEqual(home_dir({"XDG_CONFIG_HOME": "/cfg"}, platform="linux"), Path("/cfg/comfyui-mcp"))
-        self.assertEqual(home_dir({"HOME": "/home/a"}, platform="linux"), Path("/home/a/.config/comfyui-mcp"))
+                         Path("C:/Users/a/AppData/Roaming/andesito"))
+        self.assertEqual(home_dir({"XDG_CONFIG_HOME": "/cfg"}, platform="linux"), Path("/cfg/andesito"))
+        self.assertEqual(home_dir({"HOME": "/home/a"}, platform="linux"), Path("/home/a/.config/andesito"))
 
 
 class DefaultsTests(ConfigTestCase):

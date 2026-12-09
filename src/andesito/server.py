@@ -26,13 +26,13 @@ from mcp.server import MCPServer
 from mcp.server.stdio import stdio_server
 from mcp_types import CallToolResult, ImageContent, TextContent
 
-from comfyui_mcp.config import CONFIG_FILE, ConfigError, Settings, home_dir, load_settings
-from comfyui_mcp.runtime.launchers import LauncherError, launch_command
-from comfyui_mcp.runtime.manager import ManagedComfyUI
-from comfyui_mcp.status import ServerState, cleanup
-from comfyui_mcp.workflow import (Roles, WorkflowError, apply_prompts, current_seeds, detect_roles,
+from andesito.config import CONFIG_FILE, ConfigError, Settings, home_dir, load_settings
+from andesito.runtime.launchers import LauncherError, launch_command
+from andesito.runtime.manager import ManagedComfyUI
+from andesito.status import ServerState, cleanup
+from andesito.workflow import (Roles, WorkflowError, apply_prompts, current_seeds, detect_roles,
                                   parse_node_overrides, preflight, randomize_seeds, validate_api_workflow)
-from comfyui_mcp.workflow import load_workflow as load_workflow_file
+from andesito.workflow import load_workflow as load_workflow_file
 
 
 def _load_settings() -> tuple[Settings, str | None]:
@@ -92,8 +92,8 @@ def _configure_logging() -> None:
     logging.basicConfig(level=logging.INFO, handlers=handlers, force=True)
 
 
-logger = logging.getLogger("comfyui_mcp")
-server = MCPServer("ComfyUI Image Server")
+logger = logging.getLogger("andesito")
+server = MCPServer("Andesito")
 executor = ThreadPoolExecutor(thread_name_prefix="comfyui-generation")
 # (positive_prompt, negative_prompt) -> (future, finished_at or None)
 _jobs: dict[tuple[str, str], tuple[Future[dict[str, Any]], float | None]] = {}
@@ -102,7 +102,7 @@ _jobs_lock = threading.Lock()
 _pending_prompt_ids: set[str] = set()
 _pending_lock = threading.Lock()
 
-# State file read by `comfyui-mcp status` (and the tray): written on events, never polled.
+# State file read by `andesito status` (and the tray): written on events, never polled.
 STATE_DIR = SETTINGS.home / "state"
 _state: ServerState | None = None
 
@@ -121,7 +121,7 @@ def load_workflow() -> dict[str, Any]:
     if SETTINGS_ERROR:
         raise WorkflowError(f"Configuration error: {SETTINGS_ERROR}")
     if WORKFLOW_PATH is None:
-        raise WorkflowError("No workflow configured. Run `comfyui-mcp init --workflow <file>` or set "
+        raise WorkflowError("No workflow configured. Run `andesito init --workflow <file>` or set "
                             "COMFYUI_WORKFLOW to an API-format workflow exported from ComfyUI.")
     return load_workflow_file(WORKFLOW_PATH)
 

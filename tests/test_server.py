@@ -11,7 +11,7 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-from comfyui_mcp import server
+from andesito import server
 
 
 class StubComfy:
@@ -98,7 +98,7 @@ class WorkflowTests(unittest.TestCase):
         with mock.patch.object(server, "WORKFLOW_PATH", None):
             with self.assertRaises(server.WorkflowError) as caught:
                 server.load_workflow()
-        self.assertIn("comfyui-mcp init", str(caught.exception))
+        self.assertIn("andesito init", str(caught.exception))
         self.assertIn("COMFYUI_WORKFLOW", str(caught.exception))
 
     def test_invalid_config_file_is_reported_by_the_tools(self):
@@ -274,7 +274,7 @@ class LoggingTests(unittest.TestCase):
             log_path = Path(tmp) / "logs" / "server.log"
             with mock.patch.object(server, "LOG_PATH", log_path):
                 server._configure_logging()
-                logging.getLogger("comfyui_mcp").info("hello file")
+                logging.getLogger("andesito").info("hello file")
                 for handler in root.handlers:
                     handler.flush()
                 self.assertIn("hello file", log_path.read_text(encoding="utf-8"))
@@ -402,7 +402,7 @@ class LifecycleTests(unittest.TestCase):
         with mock.patch.object(server, "_configure_logging"), \
                 mock.patch.object(server, "_run_stdio") as run, \
                 mock.patch.object(server.os, "_exit", side_effect=SystemExit) as exit_, \
-                self.assertLogs("comfyui_mcp", level="INFO") as logs, self.assertRaises(SystemExit):
+                self.assertLogs("andesito", level="INFO") as logs, self.assertRaises(SystemExit):
             server.main()
         run.assert_called_once_with()
         exit_.assert_called_once_with(0)
@@ -424,7 +424,7 @@ class LifecycleTests(unittest.TestCase):
         with mock.patch.object(server, "_configure_logging"), \
                 mock.patch.object(server, "_run_stdio", side_effect=OSError("stdio unavailable")), \
                 mock.patch.object(server.os, "_exit", side_effect=SystemExit) as exit_, \
-                self.assertLogs("comfyui_mcp", level="ERROR") as logs, self.assertRaises(SystemExit):
+                self.assertLogs("andesito", level="ERROR") as logs, self.assertRaises(SystemExit):
             server.main()
         exit_.assert_called_once_with(1)
         self.assertTrue(any("stdio unavailable" in line for line in logs.output))
@@ -565,7 +565,7 @@ class RobustnessTests(unittest.TestCase):
         ok, failed = Future(), Future()
         ok.set_result({"prompt_id": "p1", "saved_images": ["outputs/a.png"]})
         failed.set_exception(RuntimeError("disk full"))
-        with self.assertLogs("comfyui_mcp", level="INFO") as logs:
+        with self.assertLogs("andesito", level="INFO") as logs:
             for key, future in ((("a", ""), ok), (("b", ""), failed)):
                 with server._jobs_lock:
                     server._jobs[key] = (future, None)

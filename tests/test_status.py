@@ -7,7 +7,7 @@ import threading
 import unittest
 from pathlib import Path
 
-from comfyui_mcp.status import ServerState, cleanup, pid_alive, read_states, summarize
+from andesito.status import ServerState, cleanup, pid_alive, read_states, summarize
 
 
 class StatusTestCase(unittest.TestCase):

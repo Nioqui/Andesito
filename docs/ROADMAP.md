@@ -1,4 +1,4 @@
-# Roadmap: ComfyUI Image Server
+# Roadmap: Andesito
 
 Goal: turn the local MCP server into a package that anyone can install from the
 command line, use with their own ComfyUI workflow (custom nodes included), and
@@ -29,7 +29,7 @@ Phases run in order; each phase ships with its tests and docs.
 
 ### Phase 0: restructure without changing behavior (done)
 
-- Move the code into an installable `src/comfyui_mcp/` package (see [ARCHITECTURE.md](ARCHITECTURE.md)).
+- Move the code into an installable `src/andesito/` package (see [ARCHITECTURE.md](ARCHITECTURE.md)).
 - Put the project under git.
 - Acceptance: the existing 39 tests pass unchanged in meaning; the Bionic setup keeps working.
 
@@ -51,7 +51,7 @@ Phases run in order; each phase ships with its tests and docs.
    does not offer (models, files), and a missing output node, reported without generating.
    Verified live against the installed ComfyUI (1096 node types).
 
-Moved to Phase 2: `comfyui-mcp workflow add` (needs the config folder) and `doctor`.
+Moved to Phase 2: `andesito workflow add` (needs the config folder) and `doctor`.
 
 ### Phase 2: configuration and CLI (done)
 
@@ -61,21 +61,21 @@ Moved to Phase 2: `comfyui-mcp workflow add` (needs the config folder) and `doct
 - **ComfyUI launchers**: `auto`, `desktop`, `portable`, `manual` (python + `main.py`), `none`,
   plus `extra_args`.
 - Commands: `init`, `doctor [--start]`, `serve`, `client-config bionic|claude|cursor`,
-  `workflow add|list|use|show`. `comfyui-image-server` stays the zero-argument server launcher.
+  `workflow add|list|use|show`. `andesito-server` stays the zero-argument server launcher.
 - Verified live: `doctor --start` against the installed ComfyUI Desktop, a fresh-user `init`
   in a scratch home, stdio lifecycle for both entry points.
-- Moved to Phase 3: `comfyui-mcp status` (it reads the state file introduced there).
+- Moved to Phase 3: `andesito status` (it reads the state file introduced there).
 
 ### Phase 3: server status indicator (green / red dot) (done)
 
-State files, `comfyui-mcp status [--json]` and `comfyui-mcp tray` (pystray + Pillow as the
+State files, `andesito status [--json]` and `andesito tray` (pystray + Pillow as the
 optional `tray` extra). Crash detection verified live by killing a server. Still to check by eye:
 the icon and the Windows notifications.
 
 Requested: know when the server shuts down, with a notification or a dot that turns from green to red.
 
 - The MCP server writes a small **state file** (pid, ComfyUI state, current job, heartbeat time).
-- A separate **tray app** (`comfyui-mcp tray`) reads it and shows a dot in the Windows tray:
+- A separate **tray app** (`andesito tray`) reads it and shows a dot in the Windows tray:
 
   | Dot | Meaning |
   |---|---|
@@ -88,7 +88,7 @@ Requested: know when the server shuts down, with a notification or a dot that tu
   "MCP server closed", "ComfyUI crashed during startup").
 - Why a separate process: if the dot lived inside the MCP server, it would disappear together
   with the server instead of turning red.
-- `comfyui-mcp status` reads the same state file, so the CLI and the tray never disagree.
+- `andesito status` reads the same state file, so the CLI and the tray never disagree.
 
 ### Phase 4: cheap wins (done)
 
@@ -122,4 +122,4 @@ a running job is joined, so the same prompt later gives a new image.
 |---|---|
 | Tray implementation | Decided: `pystray` + `Pillow`, as the optional `tray` extra. |
 | Distribution channel | PyPI + `pipx`/`uv`, or GitHub releases only |
-| Public name | Decided for now: package `comfyui-image-server`, CLI `comfyui-mcp`, server launcher `comfyui-image-server`. Revisit before publishing. |
+| Public name | Decided: Andesito. Package `andesito` (free on PyPI on 2026-12-09), CLI `andesito`, server launcher `andesito-server`; the old launcher `comfyui-image-server` stays as an alias. Home folder `%APPDATA%ndesito`, override `ANDESITO_HOME`. |

@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-logger = logging.getLogger("comfyui_mcp.process")
+logger = logging.getLogger("andesito.process")
 
 
 class ComfyUIStartError(RuntimeError):
@@ -195,7 +195,7 @@ class ManagedComfyUI:
             if self.command is None:
                 raise ComfyUIStartError("ComfyUI is not reachable and automatic start is not configured"
                                         + (f": {self.unavailable_reason}" if self.unavailable_reason else ".")
-                                        + " Start ComfyUI yourself, or run `comfyui-mcp doctor`.")
+                                        + " Start ComfyUI yourself, or run `andesito doctor`.")
             logger.info("ComfyUI is not reachable; starting it headless: %s", " ".join(self.command))
             started = time.monotonic()
             self._notify("starting")

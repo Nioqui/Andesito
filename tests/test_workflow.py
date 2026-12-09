@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from comfyui_mcp.workflow import (PromptInput, WorkflowError, apply_prompts, detect_roles, load_workflow,
+from andesito.workflow import (PromptInput, WorkflowError, apply_prompts, detect_roles, load_workflow,
                                   current_seeds, parse_node_overrides, preflight, randomize_seeds)
 
 ROOT = Path(__file__).resolve().parents[1]

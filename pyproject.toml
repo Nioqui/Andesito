@@ -3,21 +3,23 @@ requires = ["setuptools>=64", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "comfyui-image-server"
+name = "andesito"
 version = "0.1.0"
-description = "Local stdio MCP server that runs the project's ComfyUI API workflow."
+description = "Andesito: generate images with your own ComfyUI workflow from any MCP client."
 requires-python = ">=3.10"
 dependencies = ["mcp==2.3.0"]
 
 [project.optional-dependencies]
-# Status dot in the system tray: comfyui-mcp tray
+# Status dot in the system tray: andesito tray
 tray = ["pystray>=0.19", "Pillow>=10"]
 
 [project.scripts]
 # Zero-argument launcher for MCP clients whose config has a single command field.
-comfyui-image-server = "comfyui_mcp.server:main"
+andesito-server = "andesito.server:main"
 # Setup and diagnostics CLI: init, doctor, serve, client-config, workflow.
-comfyui-mcp = "comfyui_mcp.cli:run"
+andesito = "andesito.cli:run"
+# Old name of andesito-server, kept so existing client configs keep working.
+comfyui-image-server = "andesito.server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

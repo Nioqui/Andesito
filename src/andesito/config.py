@@ -1,7 +1,7 @@
 """User settings: environment variable > config.json > default.
 
-The config file lives in the per-user home folder (`COMFYUI_MCP_HOME`, else
-%APPDATA%\\comfyui-mcp on Windows, ~/.config/comfyui-mcp elsewhere). JSON keeps the
+The config file lives in the per-user home folder (`ANDESITO_HOME`, else
+%APPDATA%\\andesito on Windows, ~/.config/andesito elsewhere). JSON keeps the
 package free of dependencies on Python 3.10, which has no TOML reader.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ from typing import Any, Mapping
 CONFIG_FILE = "config.json"
 LAUNCHERS = ("auto", "desktop", "portable", "manual", "none")
 LEGACY_WORKFLOW = "ComfyUI-Workflows-API.json"
-# A source checkout of this project (src/comfyui_mcp/config.py -> project root).
+# A source checkout of this project (src/andesito/config.py -> project root).
 _PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 
 _NUMBERS = {  # setting -> (environment variable, default)
@@ -63,13 +63,13 @@ class Settings:
 
 def home_dir(env: Mapping[str, str] | None = None, *, platform: str = sys.platform) -> Path:
     env = os.environ if env is None else env
-    if env.get("COMFYUI_MCP_HOME"):
-        return Path(env["COMFYUI_MCP_HOME"])
+    if env.get("ANDESITO_HOME"):
+        return Path(env["ANDESITO_HOME"])
     if platform == "win32" and env.get("APPDATA"):
-        return Path(env["APPDATA"]) / "comfyui-mcp"
+        return Path(env["APPDATA"]) / "andesito"
     if env.get("XDG_CONFIG_HOME"):
-        return Path(env["XDG_CONFIG_HOME"]) / "comfyui-mcp"
-    return Path(env.get("HOME") or Path.home()) / ".config" / "comfyui-mcp"
+        return Path(env["XDG_CONFIG_HOME"]) / "andesito"
+    return Path(env.get("HOME") or Path.home()) / ".config" / "andesito"
 
 
 def legacy_checkout_root() -> Path | None:

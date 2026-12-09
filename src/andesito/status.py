@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-logger = logging.getLogger("comfyui_mcp.status")
+logger = logging.getLogger("andesito.status")
 MAX_AGE_SECONDS = 86400.0
 
 

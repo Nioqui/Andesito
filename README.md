@@ -1,6 +1,8 @@
-# ComfyUI Image Server
+# Andesito
 
 Generate images with your own ComfyUI workflow from any MCP client (LM Studio Bionic, Claude Desktop, Cursor). The server exposes two tools, `check_comfyui` and `generate_image(positive_prompt, negative_prompt)`, starts ComfyUI in the background when it is needed, and returns the finished image with its path and metadata.
+
+Formerly `comfyui-image-server` / `comfyui-mcp`: the old `comfyui-image-server` launcher still works as an alias, so existing client configs keep running.
 
 Requirements: Python 3.10+ and an installed ComfyUI (Desktop, portable, or a manual install). The server does not install ComfyUI.
 
@@ -13,13 +15,13 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --no-deps -e .
 
 # 2. Configure: import your workflow (ComfyUI > Workflow > Export (API)) and detect ComfyUI
-.\.venv\Scripts\comfyui-mcp.exe init --workflow my-workflow.json
+.\.venv\Scripts\andesito.exe init --workflow my-workflow.json
 
 # 3. Check everything (add --start to also verify installed nodes and models)
-.\.venv\Scripts\comfyui-mcp.exe doctor
+.\.venv\Scripts\andesito.exe doctor
 
 # 4. Print the values to enter in your MCP client
-.\.venv\Scripts\comfyui-mcp.exe client-config bionic     # or: claude, cursor
+.\.venv\Scripts\andesito.exe client-config bionic     # or: claude, cursor
 ```
 
 `doctor` prints one `[ok]` / `[fail]` line per check and exits with 1 when something needed is missing.
@@ -28,14 +30,14 @@ python -m venv .venv
 
 | Command | What it does |
 |---|---|
-| `comfyui-mcp init [--workflow FILE] [--comfyui-path DIR] [--launcher L] [--url URL] [--nodes SPEC]` | Validates and imports the workflow, detects how to start ComfyUI, writes the config. Nothing is written if a check fails. |
-| `comfyui-mcp doctor [--start]` | Checks config, workflow, launcher, ComfyUI, installed nodes and models, output folder. `--start` starts ComfyUI for the check and stops it afterwards. |
-| `comfyui-mcp client-config bionic\|claude\|cursor` | Prints the exact entry for that client. |
-| `comfyui-mcp status [--json]` | Shows whether an MCP server and ComfyUI are running, as a color: green (server up, ComfyUI up), yellow (ComfyUI starting or generating), gray (server up, ComfyUI stopped), red (no server running; says whether the last one closed or stopped unexpectedly). Exits 1 when no server is running. |
-| `comfyui-mcp workflow add FILE [--name N] [--nodes SPEC] [--no-activate] [--force]` | Imports another workflow (validated first) and makes it active. |
-| `comfyui-mcp workflow list` / `use NAME` / `show` | Lists imported workflows, switches the active one, shows where the prompts go. |
-| `comfyui-mcp tray [--interval S]` | Shows the same color as a dot in the system tray and a notification on every change (for example "MCP server stopped"). Its menu opens the images and logs folders. Needs the `tray` extra: `pip install -e ".[tray]"`. Only one tray runs at a time. |
-| `comfyui-mcp serve` | Runs the MCP server over stdio. MCP clients use `comfyui-image-server` instead: the same server with zero arguments. |
+| `andesito init [--workflow FILE] [--comfyui-path DIR] [--launcher L] [--url URL] [--nodes SPEC]` | Validates and imports the workflow, detects how to start ComfyUI, writes the config. Nothing is written if a check fails. |
+| `andesito doctor [--start]` | Checks config, workflow, launcher, ComfyUI, installed nodes and models, output folder. `--start` starts ComfyUI for the check and stops it afterwards. |
+| `andesito client-config bionic\|claude\|cursor` | Prints the exact entry for that client. |
+| `andesito status [--json]` | Shows whether an MCP server and ComfyUI are running, as a color: green (server up, ComfyUI up), yellow (ComfyUI starting or generating), gray (server up, ComfyUI stopped), red (no server running; says whether the last one closed or stopped unexpectedly). Exits 1 when no server is running. |
+| `andesito workflow add FILE [--name N] [--nodes SPEC] [--no-activate] [--force]` | Imports another workflow (validated first) and makes it active. |
+| `andesito workflow list` / `use NAME` / `show` | Lists imported workflows, switches the active one, shows where the prompts go. |
+| `andesito tray [--interval S]` | Shows the same color as a dot in the system tray and a notification on every change (for example "MCP server stopped"). Its menu opens the images and logs folders. Needs the `tray` extra: `pip install -e ".[tray]"`. Only one tray runs at a time. |
+| `andesito serve` | Runs the MCP server over stdio. MCP clients use `andesito-server` instead: the same server with zero arguments. |
 
 ## Your own workflow
 
@@ -51,7 +53,7 @@ The workflow file is only read; the prompts are set on an in-memory copy.
 
 ## Configuration
 
-Settings live in `config.json` in the home folder: `%APPDATA%\comfyui-mcp` on Windows, `~/.config/comfyui-mcp` elsewhere, or `COMFYUI_MCP_HOME` when set. Imported workflows go to its `workflows\` folder; relative paths in the file resolve against it. Precedence: environment variable > `config.json` > default.
+Settings live in `config.json` in the home folder: `%APPDATA%\andesito` on Windows, `~/.config/andesito` elsewhere, or `ANDESITO_HOME` when set. Imported workflows go to its `workflows\` folder; relative paths in the file resolve against it. Precedence: environment variable > `config.json` > default.
 
 | Setting | Environment variable | Default |
 |---|---|---|
@@ -97,20 +99,20 @@ Unknown keys and invalid values are errors (to catch typos); the server still st
 
 ## LM Studio Bionic
 
-Run `comfyui-mcp client-config bionic` for the values. Notes:
+Run `andesito client-config bionic` for the values. Notes:
 
-- Bionic keeps its own MCP list and starts stdio servers without a shell, using the command field verbatim. Use the `comfyui-image-server.exe` path; `python.exe -m comfyui_mcp` in that single field fails with "connection closed".
+- Bionic keeps its own MCP list and starts stdio servers without a shell, using the command field verbatim. Use the `andesito-server.exe` path; `python.exe -m andesito` in that single field fails with "connection closed".
 - Bionic passes `ImageContent` to the model but does not render it, and does not render images from local paths. An image appears in the chat when the model calls Bionic's `attach_file` tool with the saved path and puts the returned markdown in its reply; `display_instructions` tells the model to do so.
 
 ## Project layout
 
 | Path | Contents |
 |---|---|
-| `src/comfyui_mcp/server.py` | MCP tools, ComfyUI API client, job reuse |
-| `src/comfyui_mcp/cli.py` | `comfyui-mcp` commands |
-| `src/comfyui_mcp/config.py` | settings and `config.json` |
-| `src/comfyui_mcp/workflow/` | workflow loading, prompt-input detection, preflight |
-| `src/comfyui_mcp/runtime/` | launchers and the on-demand ComfyUI process |
+| `src/andesito/server.py` | MCP tools, ComfyUI API client, job reuse |
+| `src/andesito/cli.py` | `andesito` commands |
+| `src/andesito/config.py` | settings and `config.json` |
+| `src/andesito/workflow/` | workflow loading, prompt-input detection, preflight |
+| `src/andesito/runtime/` | launchers and the on-demand ComfyUI process |
 | `docs/ROADMAP.md`, `docs/ARCHITECTURE.md` | plan and target structure |
 
 ## Tests
@@ -119,4 +121,4 @@ Run `comfyui-mcp client-config bionic` for the values. Notes:
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-The suite needs no GPU and no running ComfyUI. Live checks: `comfyui-mcp doctor --start`, and one generation from an MCP client.
+The suite needs no GPU and no running ComfyUI. Live checks: `andesito doctor --start`, and one generation from an MCP client.

@@ -1,6 +1,6 @@
 """System tray dot for the MCP server: green, yellow, gray or red, with a notification on each change.
 
-It is a separate process (`comfyui-mcp tray`) that reads the servers' state files, so the dot turns
+It is a separate process (`andesito tray`) that reads the servers' state files, so the dot turns
 red when a server stops instead of disappearing with it. Needs the optional `tray` extra
 (pystray and Pillow).
 """
@@ -77,7 +77,7 @@ def run_tray(*, read_status: Callable[[], tuple[str, str]], output_dir: Path, lo
         stop.set()
         icon.stop()
 
-    icon = pystray.Icon("comfyui-mcp", dot_image("gray"), "ComfyUI MCP", menu=pystray.Menu(
+    icon = pystray.Icon("andesito", dot_image("gray"), "Andesito", menu=pystray.Menu(
         pystray.MenuItem(lambda item: state["message"], None, enabled=False),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Open images folder", lambda icon, item: _open(output_dir)),
@@ -91,7 +91,7 @@ def run_tray(*, read_status: Callable[[], tuple[str, str]], output_dir: Path, lo
             color, message = watcher.tick()
             state["message"] = message
             icon.icon = dot_image(color)
-            icon.title = f"ComfyUI MCP: {message}"[:127]  # Windows tooltips are limited to 128 characters
+            icon.title = f"Andesito: {message}"[:127]  # Windows tooltips are limited to 128 characters
             icon.update_menu()
             stop.wait(interval)
 
