@@ -32,6 +32,9 @@ class StubComfy:
         self.shutdowns.append(reason)
 
 
+_metadata_patch = mock.patch.object(server, "WRITE_METADATA", False)
+
+
 def setUpModule():
     global _comfy_patch, _state_patch, _state_dir
     _comfy_patch = mock.patch.object(server, "comfy", StubComfy())
@@ -40,11 +43,14 @@ def setUpModule():
     _state_dir = tempfile.TemporaryDirectory()
     _state_patch = mock.patch.object(server, "STATE_DIR", Path(_state_dir.name))
     _state_patch.start()
+    # Sidecars would land next to fake image paths in the working directory; tests that need them opt in.
+    _metadata_patch.start()
 
 
 def tearDownModule():
     _comfy_patch.stop()
     _state_patch.stop()
+    _metadata_patch.stop()
     _state_dir.cleanup()
 
 
