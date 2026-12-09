@@ -105,6 +105,16 @@ a running job is joined, so the same prompt later gives a new image.
 ### Phase 5: distribution
 
 - Install as an isolated CLI tool (`pipx install` or `uv tool install`), then the setup commands.
+- `andesito connect bionic|claude|cursor`: writes the Andesito entry into the client's MCP config,
+  so nobody copies values by hand (today `andesito client-config` only prints them).
+  - Claude Desktop (`claude_desktop_config.json`) and Cursor (`~/.cursor/mcp.json`): documented formats.
+  - Bionic: `~/.lmstudio/apps/bionic/.internal/ng-mcp.json`, an internal, undocumented LM Studio file
+    that an update may change. Decided (2026-12-09) to write it directly anyway.
+  - Rules for all three: back up the file first; add or update only the Andesito entry and never
+    touch the user's other servers; if the format is not the expected one, write nothing and print the
+    values to copy by hand; finally, ask the user to restart the client.
+  - Not used: `~/.lmstudio/mcp.json` and `lmstudio://` links are LM Studio's documented routes, but
+    whether Bionic reads them is unverified.
 - Release checklist, changelog, versioning.
 - Then: the presentation website.
 
@@ -122,4 +132,4 @@ a running job is joined, so the same prompt later gives a new image.
 |---|---|
 | Tray implementation | Decided: `pystray` + `Pillow`, as the optional `tray` extra. |
 | Distribution channel | PyPI + `pipx`/`uv`, or GitHub releases only |
-| Public name | Decided: Andesito. Package `andesito` (free on PyPI on 2026-12-09), CLI `andesito`, server launcher `andesito-server`; the old launcher `comfyui-image-server` stays as an alias. Home folder `%APPDATA%ndesito`, override `ANDESITO_HOME`. |
+| Public name | Decided: Andesito. Package `andesito` (free on PyPI on 2026-12-09), CLI `andesito`, server launcher `andesito-server`; the old launcher `comfyui-image-server` stays as an alias. Home folder `%APPDATA%\andesito`, override `ANDESITO_HOME`. |
