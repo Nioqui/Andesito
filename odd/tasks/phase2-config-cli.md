@@ -17,7 +17,7 @@ Branch: `feat/config-cli`. Delivery: ask-on-risk. Runner: `.venv\Scripts\python.
 ## Tasks
 
 - [x] T1 S2,S3,S4 inline: `config` module (Settings, load, save, paths). RED (import) → 16 GREEN.
-- [ ] T2 S5 inline: launchers.
+- [x] T2 S5 inline: launchers. RED (import) → 8 GREEN.
 - [ ] T3 S3,S4 inline: server reads Settings (no behavior change).
 - [ ] T4 S6,S7 inline: CLI commands.
 - [ ] T5 S8 inline: docs, full suite, live checks (Bionic emulator, doctor against real ComfyUI).
