@@ -476,6 +476,14 @@ class PollingTests(unittest.TestCase):
         self.assertEqual(sum(1 for call in request.call_args_list if call.args[0] == "/prompt"), 1)
 
 
+class EmptyResponseTests(unittest.TestCase):
+    def test_empty_200_body_is_success_not_an_error(self):
+        # ComfyUI's POST /free answers 200 with no body (verified live and in its server.py).
+        response = contextlib.nullcontext(mock.Mock(read=lambda: b""))
+        with mock.patch("urllib.request.urlopen", return_value=response):
+            self.assertIsNone(server._request_json("/free", method="POST", payload={"unload_models": True}))
+
+
 class PromptRejectionTests(unittest.TestCase):
     """ComfyUI answers HTTP 400 with structured errors when it rejects a prompt."""
 

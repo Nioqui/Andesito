@@ -174,7 +174,8 @@ def _request_json(path: str, *, method: str = "GET", payload: dict[str, Any] | N
                                      headers={"Content-Type": "application/json"} if data else {})
     try:
         with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
-            return json.loads(response.read().decode("utf-8"))
+            body = response.read().decode("utf-8")
+            return json.loads(body) if body.strip() else None  # e.g. POST /free answers 200 with no body
     except urllib.error.HTTPError as exc:
         rejection = _summarize_prompt_rejection(exc) if exc.code == 400 else None
         if rejection:
