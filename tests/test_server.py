@@ -177,7 +177,7 @@ class GenerateImageToolTests(unittest.TestCase):
         self.assertEqual(len(image), 1)
         self.assertEqual(image[0].mime_type, "image/png")
         self.assertEqual(base64.b64decode(image[0].data), self.png)
-        text = json.loads([block for block in result.content if block.type == "text"][0].text)
+        text = json.loads([block for block in result.content if block.type == "text"][-1].text)
         self.assertEqual(text["prompt_id"], "pid-1")
         self.assertEqual(text["saved_images"], [str(self.path)])
         self.assertEqual(result.structured_content["prompt_id"], "pid-1")
@@ -185,9 +185,27 @@ class GenerateImageToolTests(unittest.TestCase):
     def test_result_tells_client_how_to_display_saved_image(self):
         with mock.patch.object(server, "_execute_generation", return_value=self.fake_result()):
             result = run_tool("a fox", "blurry")
-        text = json.loads([block for block in result.content if block.type == "text"][0].text)
+        text = json.loads([block for block in result.content if block.type == "text"][-1].text)
         self.assertIn("attach_file", text["display_instructions"])
         self.assertIn(str(self.path), text["display_instructions"])
+
+    def test_result_starts_with_a_short_plain_next_step(self):
+        # Small local models follow a short plain instruction at the top better than a field buried in JSON.
+        with mock.patch.object(server, "_execute_generation", return_value=self.fake_result()):
+            result = run_tool("a fox", "blurry")
+        first = result.content[0]
+        self.assertEqual(first.type, "text")
+        self.assertTrue(first.text.startswith(f"Image saved: {self.path}"), first.text)
+        self.assertIn(f"call attach_file once with path {self.path}", first.text)
+        self.assertIn("Do not call generate_image again", first.text)
+        with self.assertRaises(json.JSONDecodeError):
+            json.loads(first.text)
+
+    def test_tool_description_names_the_next_step_without_contradicting_it(self):
+        description = server.generate_image.__doc__
+        self.assertIn("attach_file", description)
+        self.assertIn("Do not call generate_image again", description)
+        self.assertNotIn("No further tool calls are needed", description)
 
     def test_failure_is_error_result_without_image(self):
         with mock.patch.object(server, "_execute_generation", side_effect=RuntimeError("boom")):

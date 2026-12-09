@@ -479,16 +479,23 @@ def _success_result(result: dict[str, Any]) -> CallToolResult:
         **result,
         "images": images,
     }
+    # Plain next step first: small local models follow it far better than a field buried in the JSON,
+    # and without it they tend to call generate_image again instead of showing the image.
+    attach = " Then".join(f" call attach_file once with path {image['path']}" for image in images)
+    next_step = (f"Image saved: {paths}\nNext step:{attach}, and put the markdown it returns in your reply. "
+                 "Do not call generate_image again for this request.")
+    content.insert(0, TextContent(type="text", text=next_step))
     content.append(TextContent(type="text", text=json.dumps(metadata, ensure_ascii=False)))
     return CallToolResult(content=content, structured_content=metadata)
 
 
 @server.tool()
 async def generate_image(positive_prompt: str, negative_prompt: str = "") -> CallToolResult:
-    """Generate one image with the fixed project workflow (only the two prompt texts change).
+    """Generate one image with the configured ComfyUI workflow (only the two prompt texts change).
 
-    Waits for the exact ComfyUI prompt_id to finish, saves and verifies the PNG in outputs/,
-    and returns the image itself plus its path and metadata. No further tool calls are needed.
+    Call it once per image the user asks for; it waits until the image is finished, which can take
+    minutes. It returns the saved image path. To show the image, call attach_file once with that path
+    and put the markdown it returns in your reply. Do not call generate_image again for the same request.
     """
     if not isinstance(positive_prompt, str) or not positive_prompt.strip():
         return _error_result("positive_prompt must be a non-empty string.")
