@@ -10,7 +10,7 @@ Branch: `feat/config-cli`. Delivery: ask-on-risk. Runner: `.venv\Scripts\python.
 - S3. Precedence: environment variable > config file > default. Existing variables keep working: `COMFYUI_URL`, `COMFYUI_WORKFLOW`, `COMFYUI_WORKFLOW_NODES`, `COMFYUI_TIMEOUT_SECONDS`, `COMFYUI_HTTP_TIMEOUT_SECONDS`, `COMFYUI_RESULT_REUSE_SECONDS`, `COMFYUI_AUTOSTART` (`0` = launcher `none`), `COMFYUI_IDLE_SHUTDOWN_SECONDS`, `COMFYUI_STARTUP_TIMEOUT_SECONDS`.
 - S4. No behavior change for the existing source checkout: when the package runs from a folder that contains `ComfyUI-Workflows-API.json` next to `pyproject.toml`, defaults stay `outputs/`, `logs/` and that workflow there. Otherwise outputs and logs default to the config folder and a workflow must be configured.
 - S5. Launchers: `auto` (Desktop when found, otherwise none), `desktop`, `portable` (folder with `python_embeded\python.exe` and `ComfyUI\main.py`), `manual` (folder with `main.py`, Python from `comfyui_python` or the folder's `venv`/`.venv`), `none`. Optional `extra_args`. A misconfigured launcher fails with a message naming the missing file.
-- S6. CLI `comfyui-mcp`: `init`, `doctor`, `serve`, `client-config bionic|claude|cursor`, `workflow add|list|show`. `comfyui-image-server` keeps starting the server with zero arguments (Bionic configs unchanged).
+- S6. CLI `comfyui-mcp`: `init`, `doctor`, `serve`, `client-config bionic|claude|cursor`, `workflow add|list|show` (plus `workflow use`, added to switch between imported workflows). `comfyui-image-server` keeps starting the server with zero arguments (Bionic configs unchanged).
 - S7. `doctor` exits 0 when everything needed to generate is in place, 1 otherwise, and prints one line per check.
 - S8. Help text and README/ROADMAP document every command and setting.
 
@@ -19,7 +19,7 @@ Branch: `feat/config-cli`. Delivery: ask-on-risk. Runner: `.venv\Scripts\python.
 - [x] T1 S2,S3,S4 inline: `config` module (Settings, load, save, paths). RED (import) → 16 GREEN.
 - [x] T2 S5 inline: launchers. RED (import) → 8 GREEN.
 - [x] T3 S3,S4 inline: server reads Settings (no behavior change). RED 4 → GREEN (100 tests); on this machine without config the resolved workflow, outputs, logs, URL, timeouts and Desktop launcher match the previous constants.
-- [ ] T4 S6,S7 inline: CLI commands.
+- [x] T4 S6,S7 inline: CLI commands. RED (import) → 21 GREEN; live finding: custom COMFYUI_MCP_HOME was not passed to clients → RED → fixed (123 tests). Live: doctor and doctor --start on the real setup (all ok, ComfyUI stopped after); fresh-user init in a scratch home; server reads that home; stdio lifecycle exit 0 for the exe and `python -m comfyui_mcp`.
 - [ ] T5 S8 inline: docs, full suite, live checks (Bionic emulator, doctor against real ComfyUI).
 
 Route: inline (sequential dependent units; no parallel writer reason).
