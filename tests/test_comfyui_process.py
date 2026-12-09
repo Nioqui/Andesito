@@ -173,6 +173,14 @@ class ManagedComfyUITests(unittest.TestCase):
                 pass
         self.assertEqual(self.launcher.started, [])
 
+    def test_disabled_autostart_reports_why(self):
+        manager = self.make(command=None, unavailable_reason="launcher 'portable' needs comfyui_path")
+        self.assertFalse(manager.autostart)
+        with self.assertRaises(ComfyUIStartError) as caught:
+            with manager.session():
+                pass
+        self.assertIn("needs comfyui_path", str(caught.exception))
+
 
 class DesktopCommandTests(unittest.TestCase):
     def test_builds_headless_command_from_desktop_layout(self):

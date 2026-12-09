@@ -142,8 +142,9 @@ class ManagedComfyUI:
     def __init__(self, *, command: list[str] | None, cwd: Path | None, log_path: Path,
                  is_reachable: Callable[[], bool], idle_seconds: float, startup_timeout: float,
                  poll_interval: float = 1.0, start_process: Callable[..., Any] = _start_windowless,
-                 stop_process: Callable[[Any], None] = _stop_process) -> None:
+                 stop_process: Callable[[Any], None] = _stop_process, unavailable_reason: str | None = None) -> None:
         self.command, self.cwd, self.log_path = command, cwd, log_path
+        self.unavailable_reason = unavailable_reason
         self._is_reachable, self._idle_seconds = is_reachable, idle_seconds
         self._startup_timeout, self._poll_interval = startup_timeout, poll_interval
         self._start_process, self._stop_process = start_process, stop_process
@@ -190,7 +191,9 @@ class ManagedComfyUI:
             if self._process is not None and self._process.poll() is None:
                 self._stop_owned("API stopped answering")
             if self.command is None:
-                raise ComfyUIStartError("ComfyUI is not reachable and automatic start is not configured.")
+                raise ComfyUIStartError("ComfyUI is not reachable and automatic start is not configured"
+                                        + (f": {self.unavailable_reason}" if self.unavailable_reason else ".")
+                                        + " Start ComfyUI yourself, or run `comfyui-mcp doctor`.")
             logger.info("ComfyUI is not reachable; starting it headless: %s", " ".join(self.command))
             started = time.monotonic()
             self._process = self._start_process(self.command, self.cwd, self.log_path)

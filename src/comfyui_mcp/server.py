@@ -26,33 +26,42 @@ from mcp.server import MCPServer
 from mcp.server.stdio import stdio_server
 from mcp_types import CallToolResult, ImageContent, TextContent
 
-from comfyui_mcp.runtime.manager import ManagedComfyUI, desktop_command
+from comfyui_mcp.config import CONFIG_FILE, ConfigError, Settings, home_dir, load_settings
+from comfyui_mcp.runtime.launchers import LauncherError, launch_command
+from comfyui_mcp.runtime.manager import ManagedComfyUI
 from comfyui_mcp.workflow import (Roles, WorkflowError, apply_prompts, detect_roles, parse_node_overrides,
                                   preflight, validate_api_workflow)
 from comfyui_mcp.workflow import load_workflow as load_workflow_file
 
 
-# Project folder (src/comfyui_mcp/server.py -> project root). Phase 2 replaces this
-# with per-user config, log and output folders.
-ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW_PATH = Path(os.environ.get("COMFYUI_WORKFLOW") or ROOT / "ComfyUI-Workflows-API.json")
+def _load_settings() -> tuple[Settings, str | None]:
+    """Settings, plus the configuration error to report through the tools (the server still starts)."""
+    try:
+        return load_settings(), None
+    except ConfigError as exc:
+        home = home_dir()
+        return Settings(home=home, config_path=home / CONFIG_FILE, config_exists=True,
+                        output_dir=home / "outputs", log_dir=home / "logs"), str(exc)
+
+
+SETTINGS, SETTINGS_ERROR = _load_settings()
+WORKFLOW_PATH = SETTINGS.workflow
 # Optional node ids when the graph is ambiguous, e.g. "positive=11,negative=12,output=16".
-WORKFLOW_NODES = os.environ.get("COMFYUI_WORKFLOW_NODES", "")
-OUTPUT_DIR = ROOT / "outputs"
-COMFYUI_URL = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188").rstrip("/")
-HTTP_TIMEOUT_SECONDS = float(os.environ.get("COMFYUI_HTTP_TIMEOUT_SECONDS", "10"))
-GENERATION_TIMEOUT_SECONDS = float(os.environ.get("COMFYUI_TIMEOUT_SECONDS", "1800"))
+WORKFLOW_NODES = SETTINGS.workflow_nodes
+OUTPUT_DIR = SETTINGS.output_dir
+COMFYUI_URL = SETTINGS.comfyui_url
+HTTP_TIMEOUT_SECONDS = SETTINGS.http_timeout_seconds
+GENERATION_TIMEOUT_SECONDS = SETTINGS.generation_timeout_seconds
 POLL_INTERVAL_SECONDS = 1.0
 # A finished result stays reusable for this long, so a client retry after an MCP
 # timeout or disconnect returns the same image instead of generating again.
-RESULT_REUSE_SECONDS = float(os.environ.get("COMFYUI_RESULT_REUSE_SECONDS", "3600"))
+RESULT_REUSE_SECONDS = SETTINGS.result_reuse_seconds
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # Headless ComfyUI on demand: started when the API is down, stopped after this idle time.
-AUTOSTART = os.environ.get("COMFYUI_AUTOSTART", "1").strip().lower() not in {"0", "false", "no", "off"}
-IDLE_SHUTDOWN_SECONDS = float(os.environ.get("COMFYUI_IDLE_SHUTDOWN_SECONDS", "300"))
-STARTUP_TIMEOUT_SECONDS = float(os.environ.get("COMFYUI_STARTUP_TIMEOUT_SECONDS", "300"))
+IDLE_SHUTDOWN_SECONDS = SETTINGS.idle_shutdown_seconds
+STARTUP_TIMEOUT_SECONDS = SETTINGS.startup_timeout_seconds
 
-LOG_PATH = ROOT / "logs" / "server.log"
+LOG_PATH = SETTINGS.log_dir / "server.log"
 
 
 def _configure_logging() -> None:
@@ -89,6 +98,11 @@ _pending_prompt_ids: set[str] = set()
 
 
 def load_workflow() -> dict[str, Any]:
+    if SETTINGS_ERROR:
+        raise WorkflowError(f"Configuration error: {SETTINGS_ERROR}")
+    if WORKFLOW_PATH is None:
+        raise WorkflowError("No workflow configured. Run `comfyui-mcp init --workflow <file>` or set "
+                            "COMFYUI_WORKFLOW to an API-format workflow exported from ComfyUI.")
     return load_workflow_file(WORKFLOW_PATH)
 
 
@@ -231,12 +245,18 @@ def _api_reachable() -> bool:
 
 
 def _build_comfy_manager() -> ManagedComfyUI:
-    found = desktop_command(dict(os.environ), port=urllib.parse.urlsplit(COMFYUI_URL).port or 8188) \
-        if AUTOSTART else None
+    reason = None
+    try:
+        found = launch_command(SETTINGS, os.environ, port=urllib.parse.urlsplit(COMFYUI_URL).port or 8188)
+    except LauncherError as exc:
+        found, reason = None, str(exc)
+    if found is None and reason is None:
+        reason = ("launcher is 'none'" if SETTINGS.launcher == "none"
+                  else "no ComfyUI installation was detected (set launcher and comfyui_path)")
     command, cwd = found if found else (None, None)
-    return ManagedComfyUI(command=command, cwd=cwd, log_path=ROOT / "logs" / "comfyui.log",
+    return ManagedComfyUI(command=command, cwd=cwd, log_path=SETTINGS.log_dir / "comfyui.log",
                           is_reachable=_api_reachable, idle_seconds=IDLE_SHUTDOWN_SECONDS,
-                          startup_timeout=STARTUP_TIMEOUT_SECONDS)
+                          startup_timeout=STARTUP_TIMEOUT_SECONDS, unavailable_reason=reason)
 
 
 comfy = _build_comfy_manager()
@@ -305,6 +325,8 @@ def check_comfyui() -> dict[str, Any]:
         result = {"reachable": False, "url": COMFYUI_URL, "error": str(exc), "autostart": comfy.autostart}
         if comfy.autostart:
             result["message"] = "ComfyUI is not running; generate_image will start it automatically."
+        else:
+            result["message"] = f"ComfyUI is not running and will not be started: {comfy.unavailable_reason}."
         result["workflow"] = _workflow_report(check_installed=False)
         return result
     return {"reachable": True, "url": COMFYUI_URL, "system_stats": info,
@@ -469,7 +491,10 @@ def main() -> None:
     keeps running any submitted prompt; its image stays in ComfyUI's own output folder.
     """
     _configure_logging()
-    logger.info("MCP server starting (pid=%s, python=%s, comfyui=%s)", os.getpid(), sys.executable, COMFYUI_URL)
+    logger.info("MCP server starting (pid=%s, python=%s, comfyui=%s, config=%s)", os.getpid(), sys.executable,
+                COMFYUI_URL, SETTINGS.config_path if SETTINGS.config_exists else "none")
+    if SETTINGS_ERROR:
+        logger.error("Invalid configuration (tools will report it): %s", SETTINGS_ERROR)
     code = 0
     try:
         _run_stdio()

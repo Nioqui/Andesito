@@ -82,6 +82,24 @@ class WorkflowTests(unittest.TestCase):
             with mock.patch.object(server, "WORKFLOW_PATH", path):
                 self.assertEqual(server.load_workflow(), self.workflow)
 
+    def test_missing_workflow_setting_explains_how_to_configure_it(self):
+        with mock.patch.object(server, "WORKFLOW_PATH", None):
+            with self.assertRaises(server.WorkflowError) as caught:
+                server.load_workflow()
+        self.assertIn("comfyui-mcp init", str(caught.exception))
+        self.assertIn("COMFYUI_WORKFLOW", str(caught.exception))
+
+    def test_invalid_config_file_is_reported_by_the_tools(self):
+        with mock.patch.object(server, "SETTINGS_ERROR", "config.json: unknown setting(s) launchr"):
+            with self.assertRaises(server.WorkflowError) as caught:
+                server.load_workflow()
+        self.assertIn("launchr", str(caught.exception))
+
+    def test_server_settings_come_from_the_config_module(self):
+        self.assertEqual(server.OUTPUT_DIR, server.SETTINGS.output_dir)
+        self.assertEqual(server.LOG_PATH, server.SETTINGS.log_dir / "server.log")
+        self.assertEqual(server.COMFYUI_URL, server.SETTINGS.comfyui_url)
+
     def test_node_overrides_are_applied(self):
         with mock.patch.object(server, "WORKFLOW_NODES", "positive=12,negative=11"):
             result = server.prepare_workflow(self.workflow, "new positive", "new negative")
