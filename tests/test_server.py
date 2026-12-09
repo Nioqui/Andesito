@@ -201,6 +201,20 @@ class GenerateImageToolTests(unittest.TestCase):
         with self.assertRaises(json.JSONDecodeError):
             json.loads(first.text)
 
+    def test_prompt_parameters_ask_for_a_faithful_english_prompt(self):
+        tools = asyncio.run(server.server.list_tools())
+        schema = next(tool for tool in tools if tool.name == "generate_image").input_schema["properties"]
+        positive = schema["positive_prompt"]["description"]
+        self.assertIn("English", positive)
+        self.assertIn("dachshund", positive)  # translate the meaning, not word by word
+        self.assertIn("every subject", positive)
+        self.assertIn("description", schema["negative_prompt"])
+
+    def test_next_step_shows_the_prompt_that_was_used(self):
+        with mock.patch.object(server, "_execute_generation", return_value=self.fake_result()):
+            result = run_tool("a red fox", "blurry")
+        self.assertIn('Prompt used: "a red fox"', result.content[0].text)
+
     def test_tool_description_names_the_next_step_without_contradicting_it(self):
         description = server.generate_image.__doc__
         self.assertIn("attach_file", description)

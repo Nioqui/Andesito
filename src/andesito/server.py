@@ -19,9 +19,10 @@ import urllib.request
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import anyio
+from pydantic import Field
 from mcp.server import MCPServer
 from mcp.server.stdio import stdio_server
 from mcp_types import CallToolResult, ImageContent, TextContent
@@ -460,7 +461,7 @@ def _error_result(message: str) -> CallToolResult:
                           is_error=True)
 
 
-def _success_result(result: dict[str, Any]) -> CallToolResult:
+def _success_result(result: dict[str, Any], positive_prompt: str = "") -> CallToolResult:
     content: list[Any] = []
     images = []
     for saved in result["saved_images"]:
@@ -482,7 +483,8 @@ def _success_result(result: dict[str, Any]) -> CallToolResult:
     # Plain next step first: small local models follow it far better than a field buried in the JSON,
     # and without it they tend to call generate_image again instead of showing the image.
     attach = " Then".join(f" call attach_file once with path {image['path']}" for image in images)
-    next_step = (f"Image saved: {paths}\nNext step:{attach}, and put the markdown it returns in your reply. "
+    used = f'\nPrompt used: "{positive_prompt}"' if positive_prompt else ""  # lets the user check the model's prompt
+    next_step = (f"Image saved: {paths}{used}\nNext step:{attach}, and put the markdown it returns in your reply. "
                  "Do not call generate_image again for this request.")
     content.insert(0, TextContent(type="text", text=next_step))
     content.append(TextContent(type="text", text=json.dumps(metadata, ensure_ascii=False)))
@@ -490,7 +492,15 @@ def _success_result(result: dict[str, Any]) -> CallToolResult:
 
 
 @server.tool()
-async def generate_image(positive_prompt: str, negative_prompt: str = "") -> CallToolResult:
+async def generate_image(
+    positive_prompt: Annotated[str, Field(description=(
+        "What the image shows, in English (image models understand English). Translate the user's request "
+        "by meaning, not word by word (for example 'perro salchicha' is 'dachshund', not 'dog sausage'), "
+        "and keep every subject and detail the user named. You may add style or lighting words, never "
+        "replace what the user asked for."))],
+    negative_prompt: Annotated[str, Field(description=(
+        "Optional, in English: what the image must not contain, for example 'blurry, low quality'."))] = "",
+) -> CallToolResult:
     """Generate one image with the configured ComfyUI workflow (only the two prompt texts change).
 
     Call it once per image the user asks for; it waits until the image is finished, which can take
@@ -507,7 +517,7 @@ async def generate_image(positive_prompt: str, negative_prompt: str = "") -> Cal
         # waiting (and exit) without cancelling the job that is already running in ComfyUI.
         result = await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(future)),
                                         timeout=GENERATION_TIMEOUT_SECONDS + HTTP_TIMEOUT_SECONDS)
-        return _success_result(result)
+        return _success_result(result, positive_prompt)
     except asyncio.TimeoutError:
         logger.warning("MCP wait ended before generation completed; background job continues.")
         return _error_result("The MCP wait timed out; ComfyUI generation was not cancelled. Calling generate_image "
