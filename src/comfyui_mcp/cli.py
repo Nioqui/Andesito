@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -78,6 +79,10 @@ def _parser() -> argparse.ArgumentParser:
     doctor.add_argument("--start", action="store_true",
                         help="start ComfyUI if it is down, to check installed nodes and models, then stop it")
     doctor.set_defaults(handler=_doctor)
+
+    status = commands.add_parser("status", help="show whether the MCP server and ComfyUI are running")
+    status.add_argument("--json", action="store_true", help="machine-readable output")
+    status.set_defaults(handler=_status)
 
     serve = commands.add_parser("serve", help=f"run the MCP server over stdio (same as {SERVER_SCRIPT})")
     serve.set_defaults(handler=_serve)
@@ -354,6 +359,30 @@ def _check_installed(report: Any, url: str, settings: Settings, workflow: dict[s
         report("ok", "nodes and models: everything the workflow uses is installed")
     for problem in problems:
         report("fail", f"nodes and models: {problem}")
+
+
+# --- status ---------------------------------------------------------------------------------
+
+def _status(context: _Context, args: argparse.Namespace) -> int:
+    from comfyui_mcp.status import read_states, summarize
+
+    settings = context.settings()
+    states = read_states(settings.home / "state")
+    comfyui_up = _reachable(settings.comfyui_url)
+    color, message = summarize(states, comfyui_up=comfyui_up)
+    alive = any(state["state"] == "alive" for state in states)
+    if args.json:
+        context.say(json.dumps({"color": color, "message": message, "comfyui_up": comfyui_up,
+                                "comfyui_url": settings.comfyui_url, "servers": states}, indent=2))
+        return 0 if alive else 1
+    context.say(f"[{color}] {message}")
+    context.say(f"  ComfyUI at {settings.comfyui_url}: {'up' if comfyui_up else 'not answering'}")
+    for state in sorted(states, key=lambda item: float(item.get("started_at", 0)), reverse=True)[:5]:
+        started = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(state.get("started_at", 0))))
+        jobs = len(state.get("jobs") or [])
+        context.say(f"  pid {state['pid']}: {state['state']}, started {started}, ComfyUI it manages: "
+                    f"{state.get('comfyui', 'stopped')}, running jobs: {jobs}")
+    return 0 if alive else 1
 
 
 # --- serve and client-config ------------------------------------------------------------------

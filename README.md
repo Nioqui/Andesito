@@ -31,6 +31,7 @@ python -m venv .venv
 | `comfyui-mcp init [--workflow FILE] [--comfyui-path DIR] [--launcher L] [--url URL] [--nodes SPEC]` | Validates and imports the workflow, detects how to start ComfyUI, writes the config. Nothing is written if a check fails. |
 | `comfyui-mcp doctor [--start]` | Checks config, workflow, launcher, ComfyUI, installed nodes and models, output folder. `--start` starts ComfyUI for the check and stops it afterwards. |
 | `comfyui-mcp client-config bionic\|claude\|cursor` | Prints the exact entry for that client. |
+| `comfyui-mcp status [--json]` | Shows whether an MCP server and ComfyUI are running, as a color: green (server up, ComfyUI up), yellow (ComfyUI starting or generating), gray (server up, ComfyUI stopped), red (no server running; says whether the last one closed or stopped unexpectedly). Exits 1 when no server is running. |
 | `comfyui-mcp workflow add FILE [--name N] [--nodes SPEC] [--no-activate] [--force]` | Imports another workflow (validated first) and makes it active. |
 | `comfyui-mcp workflow list` / `use NAME` / `show` | Lists imported workflows, switches the active one, shows where the prompts go. |
 | `comfyui-mcp serve` | Runs the MCP server over stdio. MCP clients use `comfyui-image-server` instead: the same server with zero arguments. |
@@ -87,6 +88,7 @@ Unknown keys and invalid values are errors (to catch typos); the server still st
 - **Lifecycle.** The MCP client starts the server when it connects and ends it by closing stdin. The server then exits at once (code 0) without cancelling a generation in progress; the log lists the `prompt_id`s still running.
 - **Duplicate protection.** A call with the same prompts as a running job joins it; a successful result is reused for `result_reuse_seconds`, so a client retry after a timeout returns the same image. Failed jobs are never reused. Dropped connections while waiting are retried; every finished or failed job is logged.
 - **Result.** One `ImageContent` block per image (`image/png`) plus a JSON text block (and `structuredContent`) with `prompt_id`, `saved_images`, `images` (path, bytes, width, height), `save_node_id`, `output_node_ids`, `image_metadata` and `display_instructions`. PNGs are verified (signature, IHDR, IEND, size on disk). Failures return `isError: true` with a short summary.
+- **State.** Each server writes `state\server-<pid>.json` in the home folder when something changes (start, ComfyUI starting/up/stopped, job started/finished, exit). There is no polling: a server that was killed is detected because its process is gone. Files of finished servers older than a day are removed.
 - **Logs.** `server.log` in the log folder (rotating, 1 MB x 3). stdout carries only MCP messages; only errors also go to stderr.
 
 ## LM Studio Bionic

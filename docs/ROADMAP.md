@@ -68,6 +68,9 @@ Moved to Phase 2: `comfyui-mcp workflow add` (needs the config folder) and `doct
 
 ### Phase 3: server status indicator (green / red dot)
 
+Progress: state file and `comfyui-mcp status [--json]` done (crash detection verified live by
+killing a server). Pending: the tray app and notifications (dependency decision below).
+
 Requested: know when the server shuts down, with a notification or a dot that turns from green to red.
 
 - The MCP server writes a small **state file** (pid, ComfyUI state, current job, heartbeat time).

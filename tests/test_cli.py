@@ -220,6 +220,40 @@ class DoctorTests(CliTestCase):
         self.assertIn("launchr", out)
 
 
+class StatusCommandTests(CliTestCase):
+    def write_state(self, pid, **fields):
+        folder = self.home / "state"
+        folder.mkdir(parents=True, exist_ok=True)
+        data = {"pid": pid, "status": "running", "started_at": 1.0, "updated_at": 2.0,
+                "comfyui_url": "http://127.0.0.1:8188", "comfyui": "stopped", "jobs": [], **fields}
+        (folder / f"server-{pid}.json").write_text(json.dumps(data), encoding="utf-8")
+
+    def test_running_server_and_comfyui_up_is_green(self):
+        import os
+        self.write_state(os.getpid(), comfyui="running")
+        with mock.patch.object(cli, "_reachable", return_value=True):
+            code, out = self.run_cli("status")
+        self.assertEqual(code, 0)
+        self.assertIn("green", out)
+        self.assertIn(f"pid {os.getpid()}", out)
+
+    def test_no_server_is_red_and_exits_1(self):
+        with mock.patch.object(cli, "_reachable", return_value=False):
+            code, out = self.run_cli("status")
+        self.assertEqual(code, 1)
+        self.assertIn("red", out)
+
+    def test_json_output_for_other_tools(self):
+        import os
+        self.write_state(os.getpid(), jobs=["p1"])
+        with mock.patch.object(cli, "_reachable", return_value=True):
+            code, out = self.run_cli("status", "--json")
+        data = json.loads(out)
+        self.assertEqual(data["color"], "yellow")
+        self.assertTrue(data["comfyui_up"])
+        self.assertEqual(data["servers"][0]["state"], "alive")
+
+
 class ClientConfigTests(CliTestCase):
     def test_bionic_lists_the_fields_to_fill(self):
         code, out = self.run_cli("client-config", "bionic")
