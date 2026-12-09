@@ -20,7 +20,7 @@ Branch: `feat/config-cli`. Delivery: ask-on-risk. Runner: `.venv\Scripts\python.
 - [x] T2 S5 inline: launchers. RED (import) → 8 GREEN.
 - [x] T3 S3,S4 inline: server reads Settings (no behavior change). RED 4 → GREEN (100 tests); on this machine without config the resolved workflow, outputs, logs, URL, timeouts and Desktop launcher match the previous constants.
 - [x] T4 S6,S7 inline: CLI commands. RED (import) → 21 GREEN; live finding: custom COMFYUI_MCP_HOME was not passed to clients → RED → fixed (123 tests). Live: doctor and doctor --start on the real setup (all ok, ComfyUI stopped after); fresh-user init in a scratch home; server reads that home; stdio lifecycle exit 0 for the exe and `python -m comfyui_mcp`.
-- [ ] T5 S8 inline: docs, full suite, live checks (Bionic emulator, doctor against real ComfyUI).
+- [x] T5 S8 inline: README rewritten around the CLI, ROADMAP/ARCHITECTURE updated; 123 tests OK; workflow sha unchanged. Not run: a Bionic generation with Phase 2 code (resolved settings proven identical on this machine).
 
 Route: inline (sequential dependent units; no parallel writer reason).
 Risk: item 3 (config format and CLI are new public contracts; existing env vars and launcher kept), item 5 (new console script entry).
@@ -29,3 +29,4 @@ Risk: item 3 (config format and CLI are new public contracts; existing env vars 
 
 - L1 (2026-12-09) User: "Vuelvo a seguir con el proyecto despues de tiempo.. poneme en contexto y seguimos. hay que hacer lo que mas se pueda"
 - L2 Evidence: 2026-12-06 Bionic generation with Phase 1 code finished and saved `outputs/ComfyUI_00015.png` (logged). Phase 1 merged to main (273b0a6).
+- L3 (2026-12-09) Closed: T1-T5 done. Decisions: JSON config; added `workflow use`; `status` moved to Phase 3. Next: Phase 3 (state file, status, tray).

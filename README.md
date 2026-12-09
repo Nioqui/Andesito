@@ -1,75 +1,116 @@
 # ComfyUI Image Server
 
-A local stdio MCP server exposing only `check_comfyui` and `generate_image`. It runs a ComfyUI API-format workflow (by default this folder's `ComfyUI-Workflows-API.json`) unchanged on disk: the only inputs edited, in memory, are the positive and negative prompt texts.
+Generate images with your own ComfyUI workflow from any MCP client (LM Studio Bionic, Claude Desktop, Cursor). The server exposes two tools, `check_comfyui` and `generate_image(positive_prompt, negative_prompt)`, starts ComfyUI in the background when it is needed, and returns the finished image with its path and metadata.
 
-## Your own workflow
+Requirements: Python 3.10+ and an installed ComfyUI (Desktop, portable, or a manual install). The server does not install ComfyUI.
 
-Export it from ComfyUI with Workflow > Export (API) and set `COMFYUI_WORKFLOW` to the file. Custom nodes work as long as they are installed in ComfyUI.
-
-- The prompt inputs are found from the graph: the sampler's `positive` / `negative` links (or a guider's `conditioning`) are followed upstream to the first text input. With the default workflow this resolves to nodes `11` and `12`.
-- A workflow without a negative prompt (for example one that zeroes the conditioning) accepts only an empty `negative_prompt`.
-- Images are collected from every node that saved images; previews are skipped.
-- When the graph is ambiguous, the error lists the candidate nodes. Choose them with `COMFYUI_WORKFLOW_NODES`, for example `positive=11,negative=12.text,output=16` (`negative=none` disables the negative prompt).
-- `check_comfyui` reports the detected inputs and, when ComfyUI is running, the node types and model files the workflow needs but ComfyUI does not have. If ComfyUI rejects a prompt anyway, the error names the node, input and value.
-
-## Setup
-
-From this directory, create and populate the isolated environment:
+## Quick path
 
 ```powershell
+# 1. Install (from this folder)
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m pip install --no-deps -e .
+
+# 2. Configure: import your workflow (ComfyUI > Workflow > Export (API)) and detect ComfyUI
+.\.venv\Scripts\comfyui-mcp.exe init --workflow my-workflow.json
+
+# 3. Check everything (add --start to also verify installed nodes and models)
+.\.venv\Scripts\comfyui-mcp.exe doctor
+
+# 4. Print the values to enter in your MCP client
+.\.venv\Scripts\comfyui-mcp.exe client-config bionic     # or: claude, cursor
 ```
 
-The last command creates `.venv\Scripts\comfyui-image-server.exe`, a zero-argument launcher for `comfyui_mcp.server:main` (editable: it always runs this folder's `src/comfyui_mcp` code). `python -m comfyui_mcp` starts the same server. Use it in MCP clients whose configuration has a single command field and spawn without a shell, such as LM Studio Bionic.
+`doctor` prints one `[ok]` / `[fail]` line per check and exits with 1 when something needed is missing.
 
-The server uses `COMFYUI_URL` (default `http://127.0.0.1:8188`), `COMFYUI_HTTP_TIMEOUT_SECONDS` (default `10` per API request), and `COMFYUI_TIMEOUT_SECONDS` (default `1800` for a generation). Set them in the MCP entry if your ComfyUI address or timeout differs. It never calls ComfyUI's interrupt/cancel endpoint.
+## Commands
 
-On-demand ComfyUI: when the API is down at the start of a generation, the server starts the ComfyUI Desktop installation headless (no window) and waits for its API. `COMFYUI_AUTOSTART` (default `1`; `0` disables it), `COMFYUI_STARTUP_TIMEOUT_SECONDS` (default `300`), and `COMFYUI_IDLE_SHUTDOWN_SECONDS` (default `300`) control it. ComfyUI output goes to `logs/comfyui.log`.
+| Command | What it does |
+|---|---|
+| `comfyui-mcp init [--workflow FILE] [--comfyui-path DIR] [--launcher L] [--url URL] [--nodes SPEC]` | Validates and imports the workflow, detects how to start ComfyUI, writes the config. Nothing is written if a check fails. |
+| `comfyui-mcp doctor [--start]` | Checks config, workflow, launcher, ComfyUI, installed nodes and models, output folder. `--start` starts ComfyUI for the check and stops it afterwards. |
+| `comfyui-mcp client-config bionic\|claude\|cursor` | Prints the exact entry for that client. |
+| `comfyui-mcp workflow add FILE [--name N] [--nodes SPEC] [--no-activate] [--force]` | Imports another workflow (validated first) and makes it active. |
+| `comfyui-mcp workflow list` / `use NAME` / `show` | Lists imported workflows, switches the active one, shows where the prompts go. |
+| `comfyui-mcp serve` | Runs the MCP server over stdio. MCP clients use `comfyui-image-server` instead: the same server with zero arguments. |
 
-## Lifecycle
+## Your own workflow
 
-The MCP client starts the process when it connects (stdio; there is no daemon to start by hand) and ends it by closing stdin. On stdin EOF the server stops at once with exit code 0, even while a generation is in flight: it does not wait for it, and it does not cancel it. An external ComfyUI (one the server did not start) finishes the prompt; the image then stays in ComfyUI's own output folder, and the log lists the `prompt_id`s that were still running. A ComfyUI started by the server is stopped after the idle period or when the server exits; an external ComfyUI is never stopped. `check_comfyui` never starts ComfyUI.
+Export it from ComfyUI with **Workflow > Export (API)**. A workflow saved with "Save" (UI format) is rejected with that instruction. Custom nodes work as long as they are installed in ComfyUI.
 
-stdout carries only MCP messages. Logs go to `logs/server.log` (rotating, 1 MB x 3); only errors are also written to stderr, because a client may pipe stderr without reading it.
+- **Prompt inputs are found from the graph:** the sampler's `positive` / `negative` links (or a guider's `conditioning`) are followed upstream to the first text input, including text fed by a primitive node. No node names are involved.
+- **No negative prompt:** a workflow that has none (for example one that zeroes the conditioning) accepts only an empty `negative_prompt`.
+- **Outputs:** images are collected from every node that saved images; previews are skipped.
+- **Ambiguous graphs** stop with the candidate node ids. Choose them with `--nodes`, for example `positive=11,negative=12.text,output=16` (`negative=none` disables the negative prompt).
+- **Missing nodes or models** are reported by `doctor` and `check_comfyui` before generating. If ComfyUI rejects a prompt anyway, the error names the node, input and value.
+
+The workflow file is only read; the prompts are set on an in-memory copy.
+
+## Configuration
+
+Settings live in `config.json` in the home folder: `%APPDATA%\comfyui-mcp` on Windows, `~/.config/comfyui-mcp` elsewhere, or `COMFYUI_MCP_HOME` when set. Imported workflows go to its `workflows\` folder; relative paths in the file resolve against it. Precedence: environment variable > `config.json` > default.
+
+| Setting | Environment variable | Default |
+|---|---|---|
+| `comfyui_url` | `COMFYUI_URL` | `http://127.0.0.1:8188` |
+| `workflow` | `COMFYUI_WORKFLOW` | none (set by `init` / `workflow add`) |
+| `workflow_nodes` | `COMFYUI_WORKFLOW_NODES` | empty: detect from the graph |
+| `launcher`: `auto`, `desktop`, `portable`, `manual`, `none` | `COMFYUI_AUTOSTART=0` forces `none` | `auto` (ComfyUI Desktop when found) |
+| `comfyui_path`, `comfyui_python` | | none |
+| `extra_args` (list, e.g. `["--lowvram"]`) | | `[]` |
+| `output_dir`, `log_dir` | | `outputs`, `logs` in the home folder |
+| `generation_timeout_seconds` | `COMFYUI_TIMEOUT_SECONDS` | `1800` |
+| `http_timeout_seconds` | `COMFYUI_HTTP_TIMEOUT_SECONDS` | `10` |
+| `result_reuse_seconds` | `COMFYUI_RESULT_REUSE_SECONDS` | `3600` |
+| `idle_shutdown_seconds` | `COMFYUI_IDLE_SHUTDOWN_SECONDS` | `300` |
+| `startup_timeout_seconds` | `COMFYUI_STARTUP_TIMEOUT_SECONDS` | `300` |
+
+Unknown keys and invalid values are errors (to catch typos); the server still starts and its tools report the problem.
+
+**Source checkout:** when the package runs from this folder (it contains `pyproject.toml` and `ComfyUI-Workflows-API.json`) and no other value is configured, the defaults are this folder's workflow, `outputs\` and `logs\`.
+
+### Launchers
+
+| Launcher | Starts | Needs |
+|---|---|---|
+| `desktop` | ComfyUI Desktop's installation, headless | ComfyUI Desktop installed |
+| `portable` | `python_embeded\python.exe -s ComfyUI\main.py --windows-standalone-build` | `comfyui_path` = the portable folder |
+| `manual` | `<python> main.py` | `comfyui_path` = folder with `main.py`; Python from `comfyui_python` or its `venv` / `.venv` |
+| `none` | nothing: ComfyUI must already be running | |
+
+`init --comfyui-path DIR` picks `portable` or `manual` from the folder contents.
+
+## How it behaves
+
+- **ComfyUI on demand.** When the API is down at the start of a generation, the configured launcher starts ComfyUI without a window and waits for its API. A ComfyUI started this way stops after `idle_shutdown_seconds` without use, or when the server exits. A ComfyUI that was already running is used as-is and never stopped. `check_comfyui` never starts ComfyUI. ComfyUI output goes to `comfyui.log` in the log folder.
+- **Lifecycle.** The MCP client starts the server when it connects and ends it by closing stdin. The server then exits at once (code 0) without cancelling a generation in progress; the log lists the `prompt_id`s still running.
+- **Duplicate protection.** A call with the same prompts as a running job joins it; a successful result is reused for `result_reuse_seconds`, so a client retry after a timeout returns the same image. Failed jobs are never reused. Dropped connections while waiting are retried; every finished or failed job is logged.
+- **Result.** One `ImageContent` block per image (`image/png`) plus a JSON text block (and `structuredContent`) with `prompt_id`, `saved_images`, `images` (path, bytes, width, height), `save_node_id`, `output_node_ids`, `image_metadata` and `display_instructions`. PNGs are verified (signature, IHDR, IEND, size on disk). Failures return `isError: true` with a short summary.
+- **Logs.** `server.log` in the log folder (rotating, 1 MB x 3). stdout carries only MCP messages; only errors also go to stderr.
 
 ## LM Studio Bionic
 
-Bionic keeps its own MCP list (not LM Studio's `mcp.json`) and spawns stdio servers with `shell: false`, using the command field verbatim. Add a new stdio server with:
+Run `comfyui-mcp client-config bionic` for the values. Notes:
 
-| Field | Value |
-|---|---|
-| Command | `C:\Users\Nioqui\Documents\ComfyUI\.venv\Scripts\comfyui-image-server.exe` |
-| Working directory | `C:\Users\Nioqui\Documents\ComfyUI` |
-| Environment | `COMFYUI_URL` = `http://127.0.0.1:8188`, `COMFYUI_TIMEOUT_SECONDS` = `1800` |
-
-Bionic passes MCP `ImageContent` to the model (it does not render it in chat) and, for privacy, does not render images from local paths or URLs. An image is shown only when the model calls Bionic's `attach_file` tool with the file path and puts the returned markdown in its reply. The text result therefore includes `display_instructions` naming the saved path.
-
-Putting `python.exe -m comfyui_mcp` in the single command field fails ("connection closed"): without a shell, Windows looks for an executable with that whole name.
-
-The server uses stdio transport. `check_comfyui` checks `/system_stats` without generating. `generate_image` accepts `positive_prompt` and optional `negative_prompt`, submits once, polls that exact `prompt_id`, collects the saved images, downloads them, verifies the saved PNG (signature, IHDR, IEND, size on disk) and returns:
-
-- one MCP `ImageContent` block per image (`image/png`, base64, re-read from the saved file), so the client can display it directly;
-- one `TextContent` block (and `structuredContent`) with `prompt_id`, `saved_images` paths, `images` (path, bytes, width, height), `save_node_id`, `output_node_ids` and the ComfyUI `image_metadata`.
-
-Failures return `isError: true` with a short summary (node, type, message). Generated files are stored in `outputs/`.
-
-Duplicate protection: a call with the same prompts as a job that is still running joins that job instead of submitting again, and a successful result is reused for `COMFYUI_RESULT_REUSE_SECONDS` (default `3600`), so a client retry after a timeout or disconnect returns the same image. Failed jobs are never reused. Transient API errors while polling `/history` do not abort the wait.
+- Bionic keeps its own MCP list and starts stdio servers without a shell, using the command field verbatim. Use the `comfyui-image-server.exe` path; `python.exe -m comfyui_mcp` in that single field fails with "connection closed".
+- Bionic passes `ImageContent` to the model but does not render it, and does not render images from local paths. An image appears in the chat when the model calls Bionic's `attach_file` tool with the saved path and puts the returned markdown in its reply; `display_instructions` tells the model to do so.
 
 ## Project layout
 
-- `src/comfyui_mcp/server.py`: MCP tools, ComfyUI API client, job reuse.
-- `src/comfyui_mcp/workflow/`: workflow loading, prompt-input detection, preflight.
-- `src/comfyui_mcp/runtime/manager.py`: on-demand headless ComfyUI process.
-- `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`: plan and target structure.
+| Path | Contents |
+|---|---|
+| `src/comfyui_mcp/server.py` | MCP tools, ComfyUI API client, job reuse |
+| `src/comfyui_mcp/cli.py` | `comfyui-mcp` commands |
+| `src/comfyui_mcp/config.py` | settings and `config.json` |
+| `src/comfyui_mcp/workflow/` | workflow loading, prompt-input detection, preflight |
+| `src/comfyui_mcp/runtime/` | launchers and the on-demand ComfyUI process |
+| `docs/ROADMAP.md`, `docs/ARCHITECTURE.md` | plan and target structure |
 
 ## Tests
-
-Run deterministic workflow tests with:
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Live MCP and ComfyUI generation checks require the local ComfyUI API to be running.
+The suite needs no GPU and no running ComfyUI. Live checks: `comfyui-mcp doctor --start`, and one generation from an MCP client.

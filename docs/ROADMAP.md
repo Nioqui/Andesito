@@ -19,8 +19,9 @@ Status legend: `done` = implemented and verified live; `planned` = agreed, not s
 | Headless ComfyUI started on demand, stopped after 5 min idle or on MCP exit; an externally started ComfyUI is never stopped | done | 13 unit tests + live run (up in 28 s, idle stop verified) |
 | Image shown in Bionic chat through `attach_file` (`display_instructions`) | done | live run |
 
-Known limits today: Windows + ComfyUI Desktop only, hardcoded node ids (`11`, `12`, `16`),
-one fixed workflow, fixed seed, configuration only through environment variables.
+Known limits at v0.1 (Phases 1 and 2 removed all but the fixed seed and Windows-first launchers):
+Windows + ComfyUI Desktop only, hardcoded node ids (`11`, `12`, `16`), one fixed workflow, fixed
+seed, configuration only through environment variables.
 
 ## v1.0: installable for everyone
 
@@ -52,22 +53,18 @@ Phases run in order; each phase ships with its tests and docs.
 
 Moved to Phase 2: `comfyui-mcp workflow add` (needs the config folder) and `doctor`.
 
-### Phase 2: configuration and CLI
+### Phase 2: configuration and CLI (done)
 
-- One config file (`config.toml` in the user config folder) replaces most environment variables;
-  environment variables still override it.
-- **ComfyUI launchers**: `desktop` (current behavior), `portable`, `manual` (python + `main.py`),
-  `none` (never start ComfyUI).
-- Commands:
-
-  | Command | Purpose |
-  |---|---|
-  | `comfyui-mcp init` | detect ComfyUI, pick the launcher, import a workflow, write the config |
-  | `comfyui-mcp doctor` | full diagnosis: config, ComfyUI reachable, nodes and models present |
-  | `comfyui-mcp serve` | run the MCP server (what MCP clients call) |
-  | `comfyui-mcp status` | one-line state of the MCP server and ComfyUI |
-  | `comfyui-mcp client-config bionic\|claude\|cursor` | print the exact values to paste in each client |
-  | `comfyui-mcp workflow add\|list\|show` | manage workflows |
+- One per-user `config.json` (JSON instead of TOML: Python 3.10 has no TOML reader, and JSON keeps
+  the package dependency-free). Environment variables still override it; a source checkout keeps
+  its old defaults.
+- **ComfyUI launchers**: `auto`, `desktop`, `portable`, `manual` (python + `main.py`), `none`,
+  plus `extra_args`.
+- Commands: `init`, `doctor [--start]`, `serve`, `client-config bionic|claude|cursor`,
+  `workflow add|list|use|show`. `comfyui-image-server` stays the zero-argument server launcher.
+- Verified live: `doctor --start` against the installed ComfyUI Desktop, a fresh-user `init`
+  in a scratch home, stdio lifecycle for both entry points.
+- Moved to Phase 3: `comfyui-mcp status` (it reads the state file introduced there).
 
 ### Phase 3: server status indicator (green / red dot)
 
@@ -118,4 +115,4 @@ Requested: know when the server shuts down, with a notification or a dot that tu
 |---|---|
 | Tray implementation | `pystray` + `Pillow` (two dependencies, simple) vs. plain Windows API through `ctypes` (no dependency, more code) |
 | Distribution channel | PyPI + `pipx`/`uv`, or GitHub releases only |
-| Public name | `comfyui-image-server` (current) vs. `comfyui-mcp` (used in this document) |
+| Public name | Decided for now: package `comfyui-image-server`, CLI `comfyui-mcp`, server launcher `comfyui-image-server`. Revisit before publishing. |

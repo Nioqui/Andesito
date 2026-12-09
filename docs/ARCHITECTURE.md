@@ -21,10 +21,7 @@ as each area is touched.
 ```
 src/comfyui_mcp/
   __main__.py              # python -m comfyui_mcp → CLI
-  config/
-    model.py               # typed settings (dataclasses), defaults
-    loader.py              # config.toml + environment overrides
-    paths.py               # user config, logs, state, outputs folders
+  config.py                # Settings, config.json + environment overrides, home folder (done)
   workflow/
     load.py                # read + validate API format, reject UI format with guidance
     roles.py               # detect positive / negative / output nodes from the graph
@@ -90,7 +87,7 @@ is gone or the heartbeat is stale, so a crashed or killed server is detected too
 
 ## Configuration
 
-Precedence, highest first: environment variable → `config.toml` → built-in default.
+Precedence, highest first: environment variable → `config.json` → built-in default.
 Existing variables (`COMFYUI_URL`, `COMFYUI_TIMEOUT_SECONDS`, `COMFYUI_AUTOSTART`,
 `COMFYUI_IDLE_SHUTDOWN_SECONDS`, `COMFYUI_STARTUP_TIMEOUT_SECONDS`,
 `COMFYUI_RESULT_REUSE_SECONDS`) keep working, so current client configs do not break.
