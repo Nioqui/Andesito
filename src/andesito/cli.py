@@ -15,7 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Mapping, TextIO
 
-from andesito import __version__
+from andesito import __version__, clients
 from andesito.config import LAUNCHERS, ConfigError, Settings, home_dir, load_settings, update_config
 from andesito.runtime.launchers import LauncherError, launch_command
 from andesito.workflow import Roles, WorkflowError, detect_roles, load_workflow, parse_node_overrides, preflight
@@ -90,6 +90,10 @@ def _parser() -> argparse.ArgumentParser:
 
     serve = commands.add_parser("serve", help=f"run the MCP server over stdio (same as {SERVER_SCRIPT})")
     serve.set_defaults(handler=_serve)
+
+    connect = commands.add_parser("connect", help="add Andesito to an MCP client's config (backs it up first)")
+    connect.add_argument("client", choices=("bionic", "claude", "cursor"))
+    connect.set_defaults(handler=_connect)
 
     client = commands.add_parser("client-config", help="print what to enter in an MCP client")
     client.add_argument("client", choices=("bionic", "claude", "cursor"))
@@ -443,16 +447,52 @@ def server_command() -> str:
     return shutil.which(SERVER_SCRIPT) or SERVER_SCRIPT
 
 
-def _client_config(context: _Context, args: argparse.Namespace) -> int:
+def _server_entry(context: _Context) -> clients.ServerEntry:
     settings = context.settings()
-    command = server_command()
     # A custom home folder must reach the server too, or it would read the default one.
     env = {"ANDESITO_HOME": context.env["ANDESITO_HOME"]} if context.env.get("ANDESITO_HOME") else {}
+    return clients.ServerEntry(command=server_command(), env=env, cwd=str(settings.home),
+                               timeout_ms=int((settings.generation_timeout_seconds + 100) * 1000))
+
+
+def _connect(context: _Context, args: argparse.Namespace) -> int:
+    name = clients.CLIENT_NAMES[args.client]
+    if args.client == "bionic" and clients.bionic_running():
+        context.say("Close Bionic first (it keeps its own copy of this file and may overwrite the change), "
+                    "then run this again.")
+        return 1
+    entry = _server_entry(context)
+    try:
+        outcome = clients.connect(args.client, entry, env=context.env, backup_dir=context.home / "backups")
+    except clients.ClientNotFound as exc:
+        context.say(f"error: {exc}")
+        return 1
+    except clients.UnexpectedFormat as exc:
+        context.say(f"error: the {name} config is not in the expected format ({exc}); nothing was changed. "
+                    "Add Andesito by hand with these values:")
+        _client_config(context, args)
+        return 1
+    except OSError as exc:
+        context.say(f"error: could not update the {name} config: {exc}")
+        return 1
+    if outcome.action == "unchanged":
+        context.say(f"Andesito is already set up in {name} ({outcome.path}).")
+        return 0
+    context.say(f"{'Added Andesito to' if outcome.action == 'added' else 'Updated Andesito in'} {name}: {outcome.path}")
+    if outcome.backup:
+        context.say(f"Backup of the previous file: {outcome.backup}")
+    context.say(f"Restart {name} (close it completely and open it again) to load Andesito.")
+    return 0
+
+
+def _client_config(context: _Context, args: argparse.Namespace) -> int:
+    settings = context.settings()
+    entry = _server_entry(context)
+    command, env = entry.command, entry.env
     if args.client == "bionic":
         context.say("LM Studio Bionic: add a stdio MCP server with these values")
         context.say("  Name:                 Andesito")
-        context.say("  Description:          Generates images with your ComfyUI workflow. Returns the image, its "
-                    "path and metadata.")
+        context.say(f"  Description:          {clients.DESCRIPTION}")
         context.say(f"  Command:              {command}")
         context.say("  Arguments:            (none)")
         context.say(f"  Working directory:    {settings.home}")
@@ -460,7 +500,7 @@ def _client_config(context: _Context, args: argparse.Namespace) -> int:
             context.say(f"  Environment:          ANDESITO_HOME = {env['ANDESITO_HOME']}")
         else:
             context.say(f"  Environment:          (none; settings come from {settings.config_path})")
-        context.say(f"  Request timeout (ms): {int((settings.generation_timeout_seconds + 100) * 1000)}")
+        context.say(f"  Request timeout (ms): {entry.timeout_ms}")
         context.say("Bionic shows the image in chat when the model calls attach_file with the returned path; the "
                     "tool result tells the model to do so.")
         return 0

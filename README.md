@@ -20,8 +20,8 @@ python -m venv .venv
 # 3. Check everything (add --start to also verify installed nodes and models)
 .\.venv\Scripts\andesito.exe doctor
 
-# 4. Print the values to enter in your MCP client
-.\.venv\Scripts\andesito.exe client-config bionic     # or: claude, cursor
+# 4. Add Andesito to your MCP client (close Bionic first), then restart the client
+.\.venv\Scripts\andesito.exe connect bionic     # or: claude, cursor
 ```
 
 `doctor` prints one `[ok]` / `[fail]` line per check and exits with 1 when something needed is missing.
@@ -32,7 +32,8 @@ python -m venv .venv
 |---|---|
 | `andesito init [--workflow FILE] [--comfyui-path DIR] [--launcher L] [--url URL] [--nodes SPEC]` | Validates and imports the workflow, detects how to start ComfyUI, writes the config. Nothing is written if a check fails. |
 | `andesito doctor [--start]` | Checks config, workflow, launcher, ComfyUI, installed nodes and models, output folder. `--start` starts ComfyUI for the check and stops it afterwards. |
-| `andesito client-config bionic\|claude\|cursor` | Prints the exact entry for that client. |
+| `andesito connect bionic\|claude\|cursor` | Writes the Andesito entry into that client's MCP config. Backs the file up first (to `backups/` in the home folder), adds or updates only the Andesito entry, leaves other servers alone, and writes nothing if the file is not in the expected format. Bionic must be closed. Running it again changes nothing. |
+| `andesito client-config bionic\|claude\|cursor` | Prints the exact entry for that client, to enter it by hand. |
 | `andesito status [--json]` | Shows whether an MCP server and ComfyUI are running, as a color: green (server up, ComfyUI up), yellow (ComfyUI starting or generating), gray (server up, ComfyUI stopped), red (no server running; says whether the last one closed or stopped unexpectedly). Exits 1 when no server is running. |
 | `andesito workflow add FILE [--name N] [--nodes SPEC] [--no-activate] [--force]` | Imports another workflow (validated first) and makes it active. |
 | `andesito workflow list` / `use NAME` / `show` | Lists imported workflows, switches the active one, shows where the prompts go. |
@@ -99,7 +100,9 @@ Unknown keys and invalid values are errors (to catch typos); the server still st
 
 ## LM Studio Bionic
 
-Run `andesito client-config bionic` for the values. Notes:
+Close Bionic and run `andesito connect bionic`, or enter the values from `andesito client-config bionic` by hand. Notes:
+
+- `connect` edits `~/.lmstudio/apps/bionic/.internal/ng-mcp.json`, an internal LM Studio file with no documented format. If an update changes it, `connect` stops without writing and prints the values to enter by hand.
 
 - Bionic keeps its own MCP list and starts stdio servers without a shell, using the command field verbatim. Use the `andesito-server.exe` path; `python.exe -m andesito` in that single field fails with "connection closed".
 - Bionic passes `ImageContent` to the model but does not render it, and does not render images from local paths. An image appears in the chat when the model calls Bionic's `attach_file` tool with the saved path and puts the returned markdown in its reply; `display_instructions` tells the model to do so.

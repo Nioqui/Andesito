@@ -105,7 +105,7 @@ a running job is joined, so the same prompt later gives a new image.
 ### Phase 5: distribution
 
 - Install as an isolated CLI tool (`pipx install` or `uv tool install`), then the setup commands.
-- `andesito connect bionic|claude|cursor`: writes the Andesito entry into the client's MCP config,
+- (done) `andesito connect bionic|claude|cursor`: writes the Andesito entry into the client's MCP config,
   so nobody copies values by hand (today `andesito client-config` only prints them).
   - Claude Desktop (`claude_desktop_config.json`) and Cursor (`~/.cursor/mcp.json`): documented formats.
   - Bionic: `~/.lmstudio/apps/bionic/.internal/ng-mcp.json`, an internal, undocumented LM Studio file
