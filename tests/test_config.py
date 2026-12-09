@@ -129,6 +129,28 @@ class InvalidConfigTests(ConfigTestCase):
         self.assertIn("COMFYUI_TIMEOUT_SECONDS", str(caught.exception))
 
 
+class GenerationOptionTests(ConfigTestCase):
+    def test_defaults_keep_current_behavior(self):
+        settings = load_settings(self.env, legacy_root=None)
+        self.assertEqual((settings.seed, settings.free_vram_after_generation, settings.write_metadata),
+                         ("fixed", False, True))
+
+    def test_values_from_config(self):
+        self.write_config({"seed": "random", "free_vram_after_generation": True, "write_metadata": False})
+        settings = load_settings(self.env, legacy_root=None)
+        self.assertEqual((settings.seed, settings.free_vram_after_generation, settings.write_metadata),
+                         ("random", True, False))
+
+    def test_invalid_values(self):
+        for data, fragment in (({"seed": "sometimes"}, "seed"), ({"free_vram_after_generation": "yes"},
+                                                                  "free_vram_after_generation")):
+            with self.subTest(data=data):
+                self.write_config(data)
+                with self.assertRaises(ConfigError) as caught:
+                    load_settings(self.env, legacy_root=None)
+                self.assertIn(fragment, str(caught.exception))
+
+
 class UpdateConfigTests(ConfigTestCase):
     def test_creates_then_merges_and_keeps_other_keys(self):
         path = update_config(self.home, workflow="workflows/a.json", launcher="desktop")

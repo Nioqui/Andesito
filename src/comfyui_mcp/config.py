@@ -28,7 +28,9 @@ _NUMBERS = {  # setting -> (environment variable, default)
 }
 _STRINGS = ("comfyui_url", "workflow_nodes", "launcher")
 _PATHS = ("workflow", "output_dir", "log_dir", "comfyui_path", "comfyui_python")
-KNOWN_KEYS = frozenset(_STRINGS + _PATHS + tuple(_NUMBERS) + ("extra_args",))
+_BOOLS = {"free_vram_after_generation": False, "write_metadata": True}
+SEED_MODES = ("fixed", "random")
+KNOWN_KEYS = frozenset(_STRINGS + _PATHS + tuple(_NUMBERS) + tuple(_BOOLS) + ("extra_args", "seed"))
 
 
 class ConfigError(ValueError):
@@ -49,6 +51,9 @@ class Settings:
     comfyui_path: Path | None = None
     comfyui_python: Path | None = None
     extra_args: list[str] = field(default_factory=list)
+    seed: str = "fixed"
+    free_vram_after_generation: bool = False
+    write_metadata: bool = True
     generation_timeout_seconds: float = 1800.0
     http_timeout_seconds: float = 10.0
     result_reuse_seconds: float = 3600.0
@@ -147,6 +152,15 @@ def _validate(data: Mapping[str, Any], path: Path, home: Path) -> dict[str, Any]
         if key in data:
             if not isinstance(data[key], str):
                 raise ConfigError(f"{path}: {key} must be a string.")
+            values[key] = data[key]
+    if "seed" in data:
+        if data["seed"] not in SEED_MODES:
+            raise ConfigError(f"{path}: seed {data['seed']!r} is not one of {', '.join(SEED_MODES)}.")
+        values["seed"] = data["seed"]
+    for key in _BOOLS:
+        if key in data:
+            if not isinstance(data[key], bool):
+                raise ConfigError(f"{path}: {key} must be true or false.")
             values[key] = data[key]
     if values.get("launcher", "auto") not in LAUNCHERS:
         raise ConfigError(f"{path}: launcher {values['launcher']!r} is not one of {', '.join(LAUNCHERS)}.")

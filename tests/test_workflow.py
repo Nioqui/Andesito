@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from comfyui_mcp.workflow import (PromptInput, WorkflowError, apply_prompts, detect_roles, load_workflow,
-                                  parse_node_overrides, preflight)
+                                  current_seeds, parse_node_overrides, preflight, randomize_seeds)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -121,6 +121,32 @@ class ApplyPromptsTests(unittest.TestCase):
         with self.assertRaises(ValueError) as caught:
             apply_prompts(workflow, roles, "pos", "ugly")
         self.assertIn("no negative prompt", str(caught.exception))
+
+
+class SeedTests(unittest.TestCase):
+    def workflow(self):
+        workflow = sd_workflow()
+        workflow["14"]["inputs"]["seed"] = 42
+        workflow["20"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": 7}}
+        workflow["21"] = {"class_type": "KSamplerAdvanced", "inputs": {"noise_seed": ["22", 0]}}
+        return workflow
+
+    def test_current_seeds_lists_literal_seed_inputs(self):
+        self.assertEqual(current_seeds(self.workflow()), {"14.seed": 42, "20.noise_seed": 7})
+
+    def test_randomize_changes_a_copy_and_reports_new_values(self):
+        workflow = self.workflow()
+        values = iter([111, 222])
+        result, seeds = randomize_seeds(workflow, lambda: next(values))
+        self.assertEqual(seeds, {"14.seed": 111, "20.noise_seed": 222})
+        self.assertEqual((result["14"]["inputs"]["seed"], result["20"]["inputs"]["noise_seed"]), (111, 222))
+        self.assertEqual(result["21"]["inputs"]["noise_seed"], ["22", 0])
+        self.assertEqual(workflow["14"]["inputs"]["seed"], 42)
+
+    def test_default_random_values_fit_comfyui_and_javascript(self):
+        _, seeds = randomize_seeds(self.workflow())
+        for value in seeds.values():
+            self.assertTrue(0 <= value < 2 ** 53)
 
 
 class LoadWorkflowTests(unittest.TestCase):

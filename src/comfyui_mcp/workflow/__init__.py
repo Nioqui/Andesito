@@ -220,3 +220,28 @@ def _combo_options(spec: Any) -> list[Any] | None:
     if spec[0] == "COMBO" and len(spec) > 1 and isinstance(spec[1], dict) and isinstance(spec[1].get("options"), list):
         return spec[1]["options"]
     return None
+
+
+_SEED_INPUTS = ("seed", "noise_seed")
+
+
+def current_seeds(workflow: dict[str, Any]) -> dict[str, int]:
+    """Literal seed values in the workflow, as {"<node>.<input>": value}; linked seeds are skipped."""
+    return {f"{node_id}.{name}": node["inputs"][name] for node_id, node in workflow.items() for name in _SEED_INPUTS
+            if isinstance(node["inputs"].get(name), int) and not isinstance(node["inputs"].get(name), bool)}
+
+
+def randomize_seeds(workflow: dict[str, Any], new_seed: Any = None) -> tuple[dict[str, Any], dict[str, int]]:
+    """Copy of the workflow with every literal seed replaced, and the values used.
+
+    Values stay below 2**53 so they survive JSON numbers in JavaScript clients (ComfyUI accepts up to 2**64).
+    """
+    import secrets
+
+    new_seed = new_seed or (lambda: secrets.randbelow(2 ** 53))
+    result = copy.deepcopy(workflow)
+    seeds: dict[str, int] = {}
+    for key in current_seeds(workflow):
+        node_id, name = key.split(".", 1)
+        seeds[key] = result[node_id]["inputs"][name] = new_seed()
+    return result, seeds

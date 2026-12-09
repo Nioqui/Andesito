@@ -67,6 +67,9 @@ Settings live in `config.json` in the home folder: `%APPDATA%\comfyui-mcp` on Wi
 | `result_reuse_seconds` | `COMFYUI_RESULT_REUSE_SECONDS` | `3600` |
 | `idle_shutdown_seconds` | `COMFYUI_IDLE_SHUTDOWN_SECONDS` | `300` |
 | `startup_timeout_seconds` | `COMFYUI_STARTUP_TIMEOUT_SECONDS` | `300` |
+| `seed`: `fixed` or `random` | | `fixed`: the workflow's seeds, so the same prompt gives the same image |
+| `free_vram_after_generation` | | `false`; `true` asks ComfyUI to unload its models after each generation (useful when an LLM shares the GPU; the next generation loads them again) |
+| `write_metadata` | | `true`: writes `<image>.json` next to each image with prompts, seeds, workflow and `prompt_id` |
 
 Unknown keys and invalid values are errors (to catch typos); the server still starts and its tools report the problem.
 
@@ -87,8 +90,8 @@ Unknown keys and invalid values are errors (to catch typos); the server still st
 
 - **ComfyUI on demand.** When the API is down at the start of a generation, the configured launcher starts ComfyUI without a window and waits for its API. A ComfyUI started this way stops after `idle_shutdown_seconds` without use, or when the server exits. A ComfyUI that was already running is used as-is and never stopped. `check_comfyui` never starts ComfyUI. ComfyUI output goes to `comfyui.log` in the log folder.
 - **Lifecycle.** The MCP client starts the server when it connects and ends it by closing stdin. The server then exits at once (code 0) without cancelling a generation in progress; the log lists the `prompt_id`s still running.
-- **Duplicate protection.** A call with the same prompts as a running job joins it; a successful result is reused for `result_reuse_seconds`, so a client retry after a timeout returns the same image. Failed jobs are never reused. Dropped connections while waiting are retried; every finished or failed job is logged.
-- **Result.** One `ImageContent` block per image (`image/png`) plus a JSON text block (and `structuredContent`) with `prompt_id`, `saved_images`, `images` (path, bytes, width, height), `save_node_id`, `output_node_ids`, `image_metadata` and `display_instructions`. PNGs are verified (signature, IHDR, IEND, size on disk). Failures return `isError: true` with a short summary.
+- **Duplicate protection.** A call with the same prompts as a running job joins it; a successful result is reused for `result_reuse_seconds`, so a client retry after a timeout returns the same image. With `seed: random`, only a running job is joined: the same prompt later gives a new variation. Failed jobs are never reused. Dropped connections while waiting are retried; every finished or failed job is logged.
+- **Result.** One `ImageContent` block per image (`image/png`) plus a JSON text block (and `structuredContent`) with `prompt_id`, `saved_images`, `images` (path, bytes, width, height), `save_node_id`, `output_node_ids`, `seeds`, `metadata_files`, `image_metadata` and `display_instructions`. PNGs are verified (signature, IHDR, IEND, size on disk). Failures return `isError: true` with a short summary.
 - **State.** Each server writes `state\server-<pid>.json` in the home folder when something changes (start, ComfyUI starting/up/stopped, job started/finished, exit). There is no polling: a server that was killed is detected because its process is gone. Files of finished servers older than a day are removed.
 - **Logs.** `server.log` in the log folder (rotating, 1 MB x 3). stdout carries only MCP messages; only errors also go to stderr.
 

@@ -599,5 +599,114 @@ class StateFileTests(unittest.TestCase):
         self.assertEqual([call.kwargs["jobs"] for call in report.call_args_list], [["pid"], []])
 
 
+class GenerationOptionsTests(unittest.TestCase):
+    workflow = {
+        "11": {"class_type": "CLIPTextEncode", "inputs": {"text": ""}},
+        "12": {"class_type": "CLIPTextEncode", "inputs": {"text": ""}},
+        "14": {"class_type": "KSampler", "inputs": {"seed": 42, "positive": ["11", 0], "negative": ["12", 0]}},
+        "16": {"class_type": "SaveImage", "inputs": {}},
+    }
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = Path(tmp.name)
+        self.submitted = []
+        self.requests = []
+
+    def generate(self, **settings):
+        done = {"pid": {"status": {"completed": True, "status_str": "success", "messages": []},
+                        "outputs": {"16": {"images": [{"filename": "r.png"}]}}}}
+
+        def fake_request(path, **kwargs):
+            self.requests.append((path, kwargs))
+            if path == "/prompt":
+                self.submitted.append(kwargs["payload"]["prompt"])
+                return {"prompt_id": "pid"}
+            if path == "/free":
+                if settings.get("free_fails"):
+                    raise RuntimeError("free refused")
+                return {}
+            return done
+
+        image = self.out / "r.png"
+        image.write_bytes(make_png())
+        options = {"SEED_MODE": settings.get("seed", "fixed"),
+                   "FREE_VRAM_AFTER_GENERATION": settings.get("free", False),
+                   "WRITE_METADATA": settings.get("metadata", True)}
+        with contextlib.ExitStack() as stack:
+            for name, value in options.items():
+                stack.enter_context(mock.patch.object(server, name, value))
+            stack.enter_context(mock.patch.object(server, "comfy", StubComfy()))
+            stack.enter_context(mock.patch.object(server, "load_workflow", return_value=self.workflow))
+            stack.enter_context(mock.patch.object(server, "_request_json", side_effect=fake_request))
+            stack.enter_context(mock.patch.object(server, "_download_image", return_value=image))
+            return server._execute_generation("a red fox", "blurry")
+
+    def test_fixed_seed_keeps_the_workflow_value_and_reports_it(self):
+        result = self.generate()
+        self.assertEqual(self.submitted[0]["14"]["inputs"]["seed"], 42)
+        self.assertEqual(result["seeds"], {"14.seed": 42})
+
+    def test_random_seed_changes_every_generation(self):
+        first = self.generate(seed="random")["seeds"]["14.seed"]
+        second = self.generate(seed="random")["seeds"]["14.seed"]
+        self.assertNotEqual(first, second)
+        self.assertEqual([wf["14"]["inputs"]["seed"] for wf in self.submitted], [first, second])
+
+    def test_free_vram_after_generation_when_enabled(self):
+        self.generate(free=True)
+        self.assertIn(("/free", {"method": "POST", "payload": {"unload_models": True, "free_memory": True}}),
+                      self.requests)
+
+    def test_no_free_vram_by_default_and_failure_never_fails_the_generation(self):
+        self.generate()
+        self.assertNotIn("/free", [path for path, _ in self.requests])
+        result = self.generate(free=True, free_fails=True)
+        self.assertTrue(result["success"])
+
+    def test_metadata_sidecar_next_to_each_image(self):
+        result = self.generate()
+        sidecar = self.out / "r.png.json"
+        data = json.loads(sidecar.read_text(encoding="utf-8"))
+        self.assertEqual((data["prompt_id"], data["positive_prompt"], data["negative_prompt"]),
+                         ("pid", "a red fox", "blurry"))
+        self.assertEqual(data["seeds"], {"14.seed": 42})
+        self.assertEqual((data["prompt_inputs"]["positive"], data["prompt_inputs"]["negative"]), ("11.text", "12.text"))
+        self.assertIn("created_at", data)
+        self.assertEqual(result["metadata_files"], [str(sidecar)])
+
+    def test_no_sidecar_when_disabled(self):
+        result = self.generate(metadata=False)
+        self.assertFalse((self.out / "r.png.json").exists())
+        self.assertEqual(result["metadata_files"], [])
+
+
+class RandomSeedReuseTests(unittest.TestCase):
+    def test_random_mode_joins_running_jobs_but_does_not_reuse_finished_ones(self):
+        from concurrent.futures import Future
+        release = threading.Event()
+        calls = []
+
+        def slow(positive, negative):
+            calls.append(positive)
+            release.wait(5)
+            return {"success": True, "prompt_id": f"p{len(calls)}", "saved_images": []}
+
+        with mock.patch.object(server, "SEED_MODE", "random"), \
+                mock.patch.object(server, "_execute_generation", side_effect=slow), \
+                mock.patch.dict(server._jobs, clear=True):
+            first = server._submit_or_join("same", "")
+            joined = server._submit_or_join("same", "")
+            self.assertIs(first, joined)
+            release.set()
+            first.result(5)
+            time.sleep(0.05)
+            again = server._submit_or_join("same", "")
+            again.result(5)
+        self.assertIsNot(again, first)
+        self.assertEqual(len(calls), 2)
+        self.assertIsInstance(again, Future)
+
 if __name__ == "__main__":
     unittest.main()

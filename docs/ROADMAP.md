@@ -90,7 +90,10 @@ Requested: know when the server shuts down, with a notification or a dot that tu
   with the server instead of turning red.
 - `comfyui-mcp status` reads the same state file, so the CLI and the tray never disagree.
 
-### Phase 4: cheap wins
+### Phase 4: cheap wins (done)
+
+Settings `seed`, `free_vram_after_generation`, `write_metadata` (see README). In random mode only
+a running job is joined, so the same prompt later gives a new image.
 
 - **Seed mode**: `seed = "fixed" | "random"` in the config; `fixed` stays the default.
 - **Free VRAM after generation**: optional call to ComfyUI `POST /free`

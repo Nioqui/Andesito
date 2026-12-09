@@ -30,8 +30,8 @@ from comfyui_mcp.config import CONFIG_FILE, ConfigError, Settings, home_dir, loa
 from comfyui_mcp.runtime.launchers import LauncherError, launch_command
 from comfyui_mcp.runtime.manager import ManagedComfyUI
 from comfyui_mcp.status import ServerState, cleanup
-from comfyui_mcp.workflow import (Roles, WorkflowError, apply_prompts, detect_roles, parse_node_overrides,
-                                  preflight, validate_api_workflow)
+from comfyui_mcp.workflow import (Roles, WorkflowError, apply_prompts, current_seeds, detect_roles,
+                                  parse_node_overrides, preflight, randomize_seeds, validate_api_workflow)
 from comfyui_mcp.workflow import load_workflow as load_workflow_file
 
 
@@ -61,6 +61,10 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # Headless ComfyUI on demand: started when the API is down, stopped after this idle time.
 IDLE_SHUTDOWN_SECONDS = SETTINGS.idle_shutdown_seconds
 STARTUP_TIMEOUT_SECONDS = SETTINGS.startup_timeout_seconds
+# "fixed" keeps the workflow's seeds (same prompt, same image); "random" draws new ones per generation.
+SEED_MODE = SETTINGS.seed
+FREE_VRAM_AFTER_GENERATION = SETTINGS.free_vram_after_generation
+WRITE_METADATA = SETTINGS.write_metadata
 
 LOG_PATH = SETTINGS.log_dir / "server.log"
 
@@ -283,8 +287,49 @@ def _execute_generation(positive_prompt: str, negative_prompt: str) -> dict[str,
     workflow = load_workflow()
     roles = workflow_roles(workflow)
     prepared = apply_prompts(workflow, roles, positive_prompt, negative_prompt)
-    with comfy.session():  # starts ComfyUI if needed; idle countdown begins when this ends
-        return _submit_and_wait(prepared, roles.output)
+    if SEED_MODE == "random":
+        prepared, seeds = randomize_seeds(prepared)
+    else:
+        seeds = current_seeds(prepared)
+    try:
+        with comfy.session():  # starts ComfyUI if needed; idle countdown begins when this ends
+            result = _submit_and_wait(prepared, roles.output)
+    finally:
+        if FREE_VRAM_AFTER_GENERATION:
+            _free_vram()
+    result["seeds"] = seeds
+    result["metadata_files"] = _write_sidecars(result, positive_prompt, negative_prompt, roles) \
+        if WRITE_METADATA else []
+    return result
+
+
+def _free_vram() -> None:
+    """Ask ComfyUI to unload models (POST /free) once no generation of ours is running."""
+    if _state_jobs():
+        return
+    try:
+        _request_json("/free", method="POST", payload={"unload_models": True, "free_memory": True})
+        logger.info("Asked ComfyUI to unload models and free memory.")
+    except RuntimeError as exc:
+        logger.warning("Could not free ComfyUI memory: %s", exc)
+
+
+def _write_sidecars(result: dict[str, Any], positive_prompt: str, negative_prompt: str, roles: Roles) -> list[str]:
+    """Write <image>.json next to each saved image so the result can be reproduced; never fails the job."""
+    record = {"prompt_id": result.get("prompt_id"), "positive_prompt": positive_prompt,
+              "negative_prompt": negative_prompt, "seeds": result.get("seeds"), "workflow": str(WORKFLOW_PATH),
+              "prompt_inputs": {"positive": str(roles.positive),
+                                "negative": str(roles.negative) if roles.negative else None},
+              "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+    written = []
+    for image in result.get("saved_images", []):
+        sidecar = Path(image).with_name(Path(image).name + ".json")
+        try:
+            sidecar.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            written.append(str(sidecar))
+        except OSError as exc:
+            logger.warning("Could not write metadata file %s: %s", sidecar, exc)
+    return written
 
 
 def _submit_and_wait(workflow: dict[str, Any], output_node: str | None = None) -> dict[str, Any]:
@@ -398,6 +443,8 @@ def _submit_or_join(positive_prompt: str, negative_prompt: str) -> Future[dict[s
         for stale in [k for k, (_, done_at) in _jobs.items() if done_at is not None and now - done_at > RESULT_REUSE_SECONDS]:
             del _jobs[stale]
         existing = _jobs.get(key)
+        if existing is not None and SEED_MODE == "random" and existing[1] is not None:
+            existing = None  # random seeds: same prompt, new image; only a running job is joined
         if existing is not None:
             logger.info("Reusing existing generation job for identical prompts.")
             return existing[0]
