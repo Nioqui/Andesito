@@ -145,6 +145,8 @@ def _merge_mcp_servers(data: Any, entry: ServerEntry) -> Any:
     env = _merged_env(previous.get("env", {}), entry) if isinstance(previous.get("env", {}), dict) else entry.env
     if env:
         server["env"] = env
+    else:
+        server.pop("env", None)  # a stale ANDESITO_HOME was the only variable
     servers[SERVER_KEY] = server
     return result
 

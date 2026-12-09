@@ -161,6 +161,18 @@ class ConnectHardeningTests(ConnectTestCase):
         connection = json.loads(path.read_text(encoding="utf-8"))["servers"][0]["connection"]
         self.assertEqual(connection["env"], {"COMFYUI_URL": "u"})
 
+    def test_default_home_removes_a_stale_home_override_from_json_clients(self):
+        path = self.user / ".cursor" / "mcp.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"mcpServers": {"andesito": {
+            "command": "C:\\v\\andesito-server.exe", "args": [], "env": {"ANDESITO_HOME": "C:\\old"}}}}),
+            encoding="utf-8")
+        env = {key: value for key, value in self.env.items() if key != "ANDESITO_HOME"}
+        env["APPDATA"] = str(self.tmp / "Roaming")
+        code, out = self.run_cli("connect", "cursor", env=env)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("env", json.loads(path.read_text(encoding="utf-8"))["mcpServers"]["andesito"])
+
     def test_only_the_old_key_is_migrated_other_andesito_entries_stay(self):
         path = self.user / ".cursor" / "mcp.json"
         path.parent.mkdir(parents=True)
