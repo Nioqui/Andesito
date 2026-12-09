@@ -28,7 +28,7 @@ _OUR_LAUNCHERS = ("andesito-server", "comfyui-image-server")
 # Key used by `client-config` before the rename; connect turns it into SERVER_KEY.
 _OLD_SERVER_KEY = "comfyui-image"
 # Environment variables connect owns: dropped from an entry when the current setup does not need them.
-_MANAGED_ENV = ("ANDESITO_HOME",)
+_MANAGED_ENV = ("ANDESITO_HOME", "ANDESITO_CANCEL_ON_STOP")
 
 
 class ClientNotFound(Exception):

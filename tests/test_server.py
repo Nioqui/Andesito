@@ -786,7 +786,7 @@ class CancellationTests(unittest.TestCase):
         for target, value in (("_request_json", mock.Mock(side_effect=fake_request)),
                               ("load_workflow", mock.Mock(return_value=self.workflow)),
                               ("comfy", StubComfy()), ("POLL_INTERVAL_SECONDS", 0.01),
-                              ("FREE_VRAM_AFTER_GENERATION", False),
+                              ("FREE_VRAM_AFTER_GENERATION", False), ("CANCEL_ON_CLIENT_STOP", True),
                               ("_in_background", lambda fn, *args: fn(*args))):
             patcher = mock.patch.object(server, target, value)
             patcher.start()
@@ -820,6 +820,22 @@ class CancellationTests(unittest.TestCase):
         self.assertIn(("POST", {"delete": ["pid-c"]}), self.requests("/queue"))
         self.assertEqual(self.requests("/interrupt"), [("POST", {"prompt_id": "pid-c"})])
         self.assertTrue(any("client stopped" in line for line in logs.output), logs.output)
+
+    def test_client_stop_does_not_cancel_when_the_option_is_off(self):
+        async def scenario():
+            task = await self.start()
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        with mock.patch.object(server, "CANCEL_ON_CLIENT_STOP", False), \
+                self.assertLogs(server.logger, "INFO") as logs:
+            asyncio.run(scenario())
+        self.assertEqual(self.requests("/interrupt"), [])
+        self.assertNotIn(("POST", {"delete": ["pid-c"]}), self.requests("/queue"))
+        self.assertTrue(any("cancel_on_client_stop is off" in line for line in logs.output), logs.output)
+        for future, _ in list(server._jobs.values()):
+            future._andesito_control.cancel()  # let the worker thread end
 
     def test_a_prompt_that_is_not_running_is_only_removed_from_the_queue(self):
         self.running = False
@@ -880,6 +896,21 @@ class CancellationTests(unittest.TestCase):
         self.assertTrue(result.is_error)
         self.assertIn("cancelled", result.content[0].text)
         self.assertEqual(self.requests("/interrupt"), [("POST", {"prompt_id": "pid-c"})])
+
+    def test_a_new_request_after_a_cancel_starts_a_new_job(self):
+        release = threading.Event()
+
+        def slow(positive, negative):
+            release.wait(5)
+            return {"success": True, "prompt_id": "p", "saved_images": []}
+
+        with mock.patch.object(server, "_execute_generation", side_effect=slow):
+            first = server._submit_or_join("same", "")
+            first._andesito_control.cancel()
+            second = server._submit_or_join("same", "")
+            release.set()
+            second.result(5)
+        self.assertIsNot(first, second)
 
     def test_cancel_generation_with_nothing_running(self):
         report = asyncio.run(server.cancel_generation())

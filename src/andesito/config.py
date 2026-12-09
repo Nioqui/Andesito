@@ -28,7 +28,9 @@ _NUMBERS = {  # setting -> (environment variable, default)
 }
 _STRINGS = ("comfyui_url", "workflow_nodes", "launcher")
 _PATHS = ("workflow", "output_dir", "log_dir", "comfyui_path", "comfyui_python")
-_BOOLS = {"free_vram_after_generation": False, "write_metadata": True}
+# cancel_on_client_stop: off by default because clients that time out (60 s in the TypeScript MCP SDK)
+# send the same cancel notification as a user's stop; `andesito connect bionic` turns it on for Bionic.
+_BOOLS = {"free_vram_after_generation": False, "write_metadata": True, "cancel_on_client_stop": False}
 SEED_MODES = ("fixed", "random")
 KNOWN_KEYS = frozenset(_STRINGS + _PATHS + tuple(_NUMBERS) + tuple(_BOOLS) + ("extra_args", "seed"))
 
@@ -54,6 +56,7 @@ class Settings:
     seed: str = "fixed"
     free_vram_after_generation: bool = False
     write_metadata: bool = True
+    cancel_on_client_stop: bool = False
     generation_timeout_seconds: float = 1800.0
     http_timeout_seconds: float = 10.0
     result_reuse_seconds: float = 3600.0
@@ -116,6 +119,9 @@ def load_settings(env: Mapping[str, str] | None = None, *, legacy_root: Path | N
         values["workflow_nodes"] = env["COMFYUI_WORKFLOW_NODES"]
     if env.get("COMFYUI_AUTOSTART", "").strip().lower() in {"0", "false", "no", "off"}:
         values["launcher"] = "none"
+    cancel_on_stop = env.get("ANDESITO_CANCEL_ON_STOP", "").strip().lower()
+    if cancel_on_stop:
+        values["cancel_on_client_stop"] = cancel_on_stop in {"1", "true", "yes", "on"}
     for key, (variable, _) in _NUMBERS.items():
         if env.get(variable):
             values[key] = _positive_number(env[variable], variable)

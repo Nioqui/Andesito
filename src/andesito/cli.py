@@ -447,10 +447,13 @@ def server_command() -> str:
     return shutil.which(SERVER_SCRIPT) or SERVER_SCRIPT
 
 
-def _server_entry(context: _Context) -> clients.ServerEntry:
+def _server_entry(context: _Context, client: str) -> clients.ServerEntry:
     settings = context.settings()
     # A custom home folder must reach the server too, or it would read the default one.
     env = {"ANDESITO_HOME": context.env["ANDESITO_HOME"]} if context.env.get("ANDESITO_HOME") else {}
+    if client == "bionic":
+        # Bionic's request timeout is longer than a generation, so its cancel can only be the user's stop.
+        env["ANDESITO_CANCEL_ON_STOP"] = "1"
     return clients.ServerEntry(command=server_command(), env=env, cwd=str(settings.home),
                                timeout_ms=int((settings.generation_timeout_seconds + 100) * 1000))
 
@@ -461,7 +464,7 @@ def _connect(context: _Context, args: argparse.Namespace) -> int:
         context.say("Close Bionic first (it keeps its own copy of this file and may overwrite the change), "
                     "then run this again.")
         return 1
-    entry = _server_entry(context)
+    entry = _server_entry(context, args.client)
     try:
         outcome = clients.connect(args.client, entry, env=context.env, backup_dir=context.home / "backups")
     except clients.ClientNotFound as exc:
@@ -487,7 +490,7 @@ def _connect(context: _Context, args: argparse.Namespace) -> int:
 
 def _client_config(context: _Context, args: argparse.Namespace) -> int:
     settings = context.settings()
-    entry = _server_entry(context)
+    entry = _server_entry(context, args.client)
     command, env = entry.command, entry.env
     if args.client == "bionic":
         context.say("LM Studio Bionic: add a stdio MCP server with these values")
@@ -496,10 +499,10 @@ def _client_config(context: _Context, args: argparse.Namespace) -> int:
         context.say(f"  Command:              {command}")
         context.say("  Arguments:            (none)")
         context.say(f"  Working directory:    {settings.home}")
-        if env:
-            context.say(f"  Environment:          ANDESITO_HOME = {env['ANDESITO_HOME']}")
-        else:
-            context.say(f"  Environment:          (none; settings come from {settings.config_path})")
+        for index, (key, value) in enumerate(env.items()):
+            context.say(f"  {'Environment:' if index == 0 else '':<22}{key} = {value}")
+        if "ANDESITO_HOME" not in env:
+            context.say(f"  Settings come from {settings.config_path}")
         context.say(f"  Request timeout (ms): {entry.timeout_ms}")
         context.say("Bionic shows the image in chat when the model calls attach_file with the returned path; the "
                     "tool result tells the model to do so.")

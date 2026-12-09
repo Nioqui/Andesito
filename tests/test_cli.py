@@ -309,7 +309,10 @@ class ClientConfigTests(CliTestCase):
         code, out = self.run_cli("client-config", "claude", env=env)
         server = json.loads(out[out.index("{"):out.rindex("}") + 1])["mcpServers"]["andesito"]
         self.assertNotIn("env", server)
-        self.assertIn("(none;", self.run_cli("client-config", "bionic", env=env)[1])
+        bionic = self.run_cli("client-config", "bionic", env=env)[1]
+        self.assertIn("ANDESITO_CANCEL_ON_STOP = 1", bionic)
+        self.assertNotIn("ANDESITO_HOME =", bionic)
+        self.assertIn("Settings come from", bionic)
 
     def test_claude_and_cursor_print_valid_json(self):
         for client in ("claude", "cursor"):

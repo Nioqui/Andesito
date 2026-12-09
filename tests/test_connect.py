@@ -51,7 +51,7 @@ class ConnectBionicTests(ConnectTestCase):
         self.assertIn("andesito-server", connection["command"])
         self.assertEqual(connection["cwd"], str(self.home))
         self.assertEqual(connection["timeoutMs"], 1900000)
-        self.assertEqual(connection["env"], {"ANDESITO_HOME": str(self.home)})
+        self.assertEqual(connection["env"], {"ANDESITO_HOME": str(self.home), "ANDESITO_CANCEL_ON_STOP": "1"})
         self.assertIn("Added Andesito", out)
         self.assertIn("Restart Bionic", out)
         self.assertEqual([b.read_text(encoding="utf-8") for b in self.backups()], [original])
@@ -70,7 +70,7 @@ class ConnectBionicTests(ConnectTestCase):
         self.assertEqual((updated["id"], updated["enabled"], updated["name"]), ("keep-me", False, "Andesito"))
         self.assertIn("andesito-server", updated["connection"]["command"])
         self.assertEqual(updated["connection"]["env"],
-                         {"COMFYUI_URL": "http://127.0.0.1:8188", "ANDESITO_HOME": str(self.home)})
+                         {"COMFYUI_URL": "http://127.0.0.1:8188", "ANDESITO_HOME": str(self.home), "ANDESITO_CANCEL_ON_STOP": "1"})
         self.assertEqual(servers[1], OTHER_BIONIC_SERVER)
         self.assertIn("Updated", out)
 
@@ -159,7 +159,7 @@ class ConnectHardeningTests(ConnectTestCase):
         code, out = self.run_cli("connect", "bionic", env=env)
         self.assertEqual(code, 0, out)
         connection = json.loads(path.read_text(encoding="utf-8"))["servers"][0]["connection"]
-        self.assertEqual(connection["env"], {"COMFYUI_URL": "u"})
+        self.assertEqual(connection["env"], {"COMFYUI_URL": "u", "ANDESITO_CANCEL_ON_STOP": "1"})
 
     def test_default_home_removes_a_stale_home_override_from_json_clients(self):
         path = self.user / ".cursor" / "mcp.json"
@@ -225,6 +225,7 @@ class ConnectJsonClientTests(ConnectTestCase):
         data = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(data["extra"], 1)
         self.assertEqual(set(data["mcpServers"]), {"other", "andesito"})
+        self.assertNotIn("ANDESITO_CANCEL_ON_STOP", data["mcpServers"]["andesito"].get("env", {}))  # Bionic only
         self.assertEqual(data["mcpServers"]["other"], other)
         self.assertEqual(len(self.backups()), 1)
 

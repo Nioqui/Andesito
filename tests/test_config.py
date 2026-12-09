@@ -151,6 +151,20 @@ class GenerationOptionTests(ConfigTestCase):
                 self.assertIn(fragment, str(caught.exception))
 
 
+class CancelOnClientStopTests(ConfigTestCase):
+    def test_off_by_default(self):
+        self.assertFalse(load_settings(self.env, legacy_root=None).cancel_on_client_stop)
+
+    def test_config_and_environment(self):
+        self.write_config({"cancel_on_client_stop": True})
+        self.assertTrue(load_settings(self.env, legacy_root=None).cancel_on_client_stop)
+        self.env["ANDESITO_CANCEL_ON_STOP"] = "0"
+        self.assertFalse(load_settings(self.env, legacy_root=None).cancel_on_client_stop)
+        self.write_config({})
+        self.env["ANDESITO_CANCEL_ON_STOP"] = "1"
+        self.assertTrue(load_settings(self.env, legacy_root=None).cancel_on_client_stop)
+
+
 class UpdateConfigTests(ConfigTestCase):
     def test_creates_then_merges_and_keeps_other_keys(self):
         path = update_config(self.home, workflow="workflows/a.json", launcher="desktop")

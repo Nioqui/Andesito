@@ -66,6 +66,8 @@ STARTUP_TIMEOUT_SECONDS = SETTINGS.startup_timeout_seconds
 SEED_MODE = SETTINGS.seed
 FREE_VRAM_AFTER_GENERATION = SETTINGS.free_vram_after_generation
 WRITE_METADATA = SETTINGS.write_metadata
+# Whether a client cancel of generate_image (the user's stop) cancels the job; see config._BOOLS.
+CANCEL_ON_CLIENT_STOP = SETTINGS.cancel_on_client_stop
 
 LOG_PATH = SETTINGS.log_dir / "server.log"
 
@@ -539,6 +541,9 @@ def _submit_or_join(positive_prompt: str, negative_prompt: str) -> Future[dict[s
         existing = _jobs.get(key)
         if existing is not None and SEED_MODE == "random" and existing[1] is not None:
             existing = None  # random seeds: same prompt, new image; only a running job is joined
+        control = getattr(existing[0], "_andesito_control", None) if existing is not None else None
+        if control is not None and control.cancelled.is_set():
+            existing = None  # cancelled but not finished yet: joining it would only return the cancellation
         if existing is not None:
             logger.info("Reusing existing generation job for identical prompts.")
             return existing[0]
@@ -621,8 +626,12 @@ async def generate_image(
         if control is not None:
             left = True
             if control.leave() == 0 and not future.done() and not _shutting_down.is_set():
-                # Synchronous awaits are not possible while cancelled; the HTTP calls run on a thread.
-                _in_background(_cancel_job, control, "the client stopped the request")
+                if CANCEL_ON_CLIENT_STOP:
+                    # Synchronous awaits are not possible while cancelled; the HTTP calls run on a thread.
+                    _in_background(_cancel_job, control, "the client stopped the request")
+                else:
+                    logger.info("The client stopped the request; the generation continues "
+                                "(cancel_on_client_stop is off).")
         raise
     except asyncio.TimeoutError:
         logger.warning("MCP wait ended before generation completed; background job continues.")
