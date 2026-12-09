@@ -102,6 +102,82 @@ _jobs_lock = threading.Lock()
 # prompt_ids submitted to ComfyUI whose result this process is still waiting for
 _pending_prompt_ids: set[str] = set()
 _pending_lock = threading.Lock()
+# Set when the client disconnects: its in-flight calls are cancelled then, but that is not a user's stop.
+_shutting_down = threading.Event()
+_job_local = threading.local()  # the _JobControl of the job running on this worker thread
+
+
+class GenerationCancelled(RuntimeError):
+    """The generation was cancelled on request and ComfyUI was told to drop it."""
+
+
+class _JobControl:
+    """Cancellation handle shared by a job's worker thread and the tool calls waiting on it.
+
+    Attached to the job's Future as `_andesito_control`.
+    """
+
+    def __init__(self) -> None:
+        self.cancelled = threading.Event()
+        self.lock = threading.Lock()
+        self.prompt_id: str | None = None
+        self.waiters = 0
+
+    def cancel(self) -> str | None:
+        """Mark the job cancelled; returns its prompt_id when it already reached ComfyUI."""
+        with self.lock:
+            self.cancelled.set()
+            return self.prompt_id
+
+    def bind(self, prompt_id: str) -> bool:
+        """Record the submitted prompt_id; True when a cancel arrived before it."""
+        with self.lock:
+            self.prompt_id = prompt_id
+            return self.cancelled.is_set()
+
+    def leave(self) -> int:
+        with self.lock:
+            self.waiters -= 1
+            return self.waiters
+
+
+def _in_background(function: Any, *args: Any) -> None:
+    threading.Thread(target=function, args=args, daemon=True, name="comfyui-cancel").start()
+
+
+def _drop_from_comfyui(prompt_id: str) -> None:
+    """Remove the prompt from ComfyUI's queue and, when it is the one running, interrupt it."""
+    try:
+        _request_json("/queue", method="POST", payload={"delete": [prompt_id]})
+        queue = _request_json("/queue")
+        running = queue.get("queue_running", []) if isinstance(queue, dict) else []
+        # Interrupt only when ours is the running prompt: an older ComfyUI ignores prompt_id and would
+        # interrupt whatever runs, including a prompt the user queued in ComfyUI itself.
+        if any(isinstance(item, (list, tuple)) and len(item) > 1 and item[1] == prompt_id for item in running):
+            _request_json("/interrupt", method="POST", payload={"prompt_id": prompt_id})
+    except RuntimeError as exc:
+        logger.warning("Could not cancel prompt_id=%s in ComfyUI: %s", prompt_id, exc)
+
+
+def _cancel_job(control: _JobControl, reason: str) -> str | None:
+    prompt_id = control.cancel()
+    logger.info("Cancelling generation (%s): %s.", reason,
+                f"prompt_id={prompt_id}" if prompt_id else "it had not reached ComfyUI yet")
+    if prompt_id:
+        _drop_from_comfyui(prompt_id)
+    return prompt_id
+
+
+def _current_control() -> _JobControl | None:
+    return getattr(_job_local, "control", None)
+
+
+def _run_job(positive_prompt: str, negative_prompt: str, control: _JobControl) -> dict[str, Any]:
+    _job_local.control = control
+    try:
+        return _execute_generation(positive_prompt, negative_prompt)
+    finally:
+        _job_local.control = None
 
 # State file read by `andesito status` (and the tray): written on events, never polled.
 STATE_DIR = SETTINGS.home / "state"
@@ -335,6 +411,9 @@ def _write_sidecars(result: dict[str, Any], positive_prompt: str, negative_promp
 
 
 def _submit_and_wait(workflow: dict[str, Any], output_node: str | None = None) -> dict[str, Any]:
+    control = _current_control()
+    if control is not None and control.cancelled.is_set():
+        raise GenerationCancelled("The generation was cancelled before it reached ComfyUI.")
     submitted = _request_json("/prompt", method="POST", payload={"prompt": workflow, "client_id": str(uuid.uuid4())})
     prompt_id = submitted.get("prompt_id") if isinstance(submitted, dict) else None
     if not isinstance(prompt_id, str) or not prompt_id:
@@ -344,6 +423,9 @@ def _submit_and_wait(workflow: dict[str, Any], output_node: str | None = None) -
         _pending_prompt_ids.add(prompt_id)
     _report(jobs=_state_jobs())
     try:
+        if control is not None and control.bind(prompt_id):
+            _drop_from_comfyui(prompt_id)  # cancelled while it was being submitted
+            raise GenerationCancelled(f"The generation (prompt_id={prompt_id}) was cancelled.")
         return _wait_and_collect(prompt_id, output_node)
     finally:
         with _pending_lock:
@@ -354,13 +436,21 @@ def _submit_and_wait(workflow: dict[str, Any], output_node: str | None = None) -
 def _wait_and_collect(prompt_id: str, output_node: str | None = None) -> dict[str, Any]:
     deadline = time.monotonic() + GENERATION_TIMEOUT_SECONDS
     history: dict[str, Any] | None = None
+    control = _current_control()
+
+    def pause() -> None:
+        if control is None:
+            time.sleep(POLL_INTERVAL_SECONDS)
+        elif control.cancelled.wait(POLL_INTERVAL_SECONDS):
+            raise GenerationCancelled(f"The generation (prompt_id={prompt_id}) was cancelled.")
+
     while time.monotonic() < deadline:
         try:
             result = _request_json("/history/" + urllib.parse.quote(prompt_id, safe=""))
         except RuntimeError as exc:
             # Transient API failure: keep waiting for this prompt_id; never resubmit.
             logger.warning("History poll for prompt_id=%s failed, retrying: %s", prompt_id, exc)
-            time.sleep(POLL_INTERVAL_SECONDS)
+            pause()
             continue
         history = result.get(prompt_id) if isinstance(result, dict) else None
         if isinstance(history, dict):
@@ -371,7 +461,7 @@ def _wait_and_collect(prompt_id: str, output_node: str | None = None) -> dict[st
                 raise RuntimeError(f"ComfyUI execution failed for prompt_id={prompt_id}: {_summarize_failures(failures)}")
             if isinstance(status, dict) and status.get("completed"):
                 break
-        time.sleep(POLL_INTERVAL_SECONDS)
+        pause()
     else:
         raise TimeoutError(f"ComfyUI prompt_id={prompt_id} did not complete within {GENERATION_TIMEOUT_SECONDS:g} seconds; generation was not cancelled.")
     assert history is not None
@@ -425,6 +515,8 @@ def _job_finished(key: tuple[str, str], future: Future[dict[str, Any]]) -> None:
     if error is None:
         result = future.result()
         logger.info("Generation finished: prompt_id=%s saved %s", result.get("prompt_id"), result.get("saved_images"))
+    elif isinstance(error, GenerationCancelled):
+        logger.info("Generation cancelled: %s", error)
     else:
         # Logged here too: when the client stopped waiting, nobody else reports it.
         logger.error("Generation failed: %s", error)
@@ -450,7 +542,9 @@ def _submit_or_join(positive_prompt: str, negative_prompt: str) -> Future[dict[s
         if existing is not None:
             logger.info("Reusing existing generation job for identical prompts.")
             return existing[0]
-        future = executor.submit(_execute_generation, positive_prompt, negative_prompt)
+        control = _JobControl()
+        future = executor.submit(_run_job, positive_prompt, negative_prompt, control)
+        future._andesito_control = control  # type: ignore[attr-defined]
         _jobs[key] = (future, None)
     future.add_done_callback(lambda done: _job_finished(key, done))
     return future
@@ -480,8 +574,8 @@ def _success_result(result: dict[str, Any], positive_prompt: str = "") -> CallTo
         **result,
         "images": images,
     }
-    # Plain next step first: small local models follow it far better than a field buried in the JSON,
-    # and without it they tend to call generate_image again instead of showing the image.
+    # Plain next step first: small local models follow it far better than a field buried in the JSON.
+    # Observed in Bionic: without it the model looped while trying to show the image.
     attach = " Then".join(f" call attach_file once with path {image['path']}" for image in images)
     used = f'\nPrompt used: "{positive_prompt}"' if positive_prompt else ""  # lets the user check the model's prompt
     next_step = (f"Image saved: {paths}{used}\nNext step:{attach}, and put the markdown it returns in your reply. "
@@ -512,19 +606,51 @@ async def generate_image(
     if not isinstance(negative_prompt, str):
         return _error_result("negative_prompt must be a string when provided.")
     future = _submit_or_join(positive_prompt, negative_prompt)
+    control: _JobControl | None = getattr(future, "_andesito_control", None)
+    if control is not None:
+        with control.lock:
+            control.waiters += 1
+    left = False
     try:
-        # The wait is async and shielded: when the client disconnects, the server can stop
-        # waiting (and exit) without cancelling the job that is already running in ComfyUI.
+        # The wait is shielded: a timeout or a disconnect stops waiting without cancelling the job.
+        # Only a client cancel of the last call waiting on it (the user's stop) cancels it, below.
         result = await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(future)),
                                         timeout=GENERATION_TIMEOUT_SECONDS + HTTP_TIMEOUT_SECONDS)
         return _success_result(result, positive_prompt)
+    except asyncio.CancelledError:
+        if control is not None:
+            left = True
+            if control.leave() == 0 and not future.done() and not _shutting_down.is_set():
+                # Synchronous awaits are not possible while cancelled; the HTTP calls run on a thread.
+                _in_background(_cancel_job, control, "the client stopped the request")
+        raise
     except asyncio.TimeoutError:
         logger.warning("MCP wait ended before generation completed; background job continues.")
         return _error_result("The MCP wait timed out; ComfyUI generation was not cancelled. Calling generate_image "
                              "again with the same prompts returns this same job instead of starting a new one.")
+    except GenerationCancelled as exc:
+        return _error_result(f"{exc} No image was saved.")
     except Exception as exc:
         logger.error("Image generation failed: %s", exc)
         return _error_result(str(exc))
+    finally:
+        if control is not None and not left:
+            control.leave()
+
+
+@server.tool()
+async def cancel_generation() -> dict[str, Any]:
+    """Cancel the image generation that is in progress. Use it only when the user asks to stop or cancel it."""
+    with _jobs_lock:
+        controls = [getattr(future, "_andesito_control", None) for future, done_at in _jobs.values()
+                    if done_at is None and not future.done()]
+    controls = [control for control in controls if control is not None and not control.cancelled.is_set()]
+    if not controls:
+        return {"cancelled": 0, "prompt_ids": [], "message": "No image generation is running."}
+    prompt_ids = await asyncio.to_thread(
+        lambda: [_cancel_job(control, "cancel_generation was called") for control in controls])
+    return {"cancelled": len(controls), "prompt_ids": [prompt_id for prompt_id in prompt_ids if prompt_id],
+            "message": "Cancelled. No image will be saved for it."}
 
 
 class _StdinLines:
@@ -554,6 +680,7 @@ async def _serve_stdio() -> None:
     with anyio.CancelScope() as scope:
         def stdin_closed() -> None:
             logger.info("MCP client closed stdin; stopping without waiting for in-flight tool calls.")
+            _shutting_down.set()  # the calls cancelled next were not stopped by the user
             scope.cancel()
 
         async with stdio_server(stdin=_StdinLines(stdin_closed)) as (read_stream, write_stream):

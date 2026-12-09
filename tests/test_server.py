@@ -754,5 +754,161 @@ class RandomSeedReuseTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertIsInstance(again, Future)
 
+class CancellationTests(unittest.TestCase):
+    """Stopping a request in the client, or calling cancel_generation, drops the prompt in ComfyUI."""
+
+    workflow = {
+        "11": {"class_type": "CLIPTextEncode", "inputs": {"text": ""}},
+        "12": {"class_type": "CLIPTextEncode", "inputs": {"text": ""}},
+        "14": {"class_type": "KSampler", "inputs": {"seed": 1, "positive": ["11", 0], "negative": ["12", 0]}},
+        "16": {"class_type": "SaveImage", "inputs": {}},
+    }
+
+    def setUp(self):
+        server._jobs.clear()
+        self.addCleanup(server._jobs.clear)
+        self.calls = []
+        self.running = True
+        self.polling = threading.Event()
+
+        def fake_request(path, *, method="GET", payload=None):
+            self.calls.append((method, path, payload))
+            if path == "/prompt":
+                return {"prompt_id": "pid-c"}
+            if path == "/queue":
+                running = [[1, "pid-c", {}, {}, []]] if self.running else []
+                return {"queue_running": running, "queue_pending": []} if method == "GET" else None
+            if path.startswith("/history/"):
+                self.polling.set()
+                return {}  # never finishes on its own
+            return None
+
+        for target, value in (("_request_json", mock.Mock(side_effect=fake_request)),
+                              ("load_workflow", mock.Mock(return_value=self.workflow)),
+                              ("comfy", StubComfy()), ("POLL_INTERVAL_SECONDS", 0.01),
+                              ("FREE_VRAM_AFTER_GENERATION", False),
+                              ("_in_background", lambda fn, *args: fn(*args))):
+            patcher = mock.patch.object(server, target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def requests(self, path):
+        return [(method, payload) for method, p, payload in self.calls if p == path]
+
+    def wait_until(self, condition, seconds=5):
+        deadline = time.monotonic() + seconds
+        while not condition():
+            if time.monotonic() > deadline:
+                self.fail("condition not reached")
+            time.sleep(0.01)
+
+    async def start(self, prompt="a fox"):
+        task = asyncio.create_task(server.generate_image(prompt, ""))
+        await asyncio.to_thread(self.polling.wait, 5)
+        return task
+
+    def test_client_stop_removes_and_interrupts_the_running_prompt(self):
+        async def scenario():
+            task = await self.start()
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        with self.assertLogs(server.logger, "INFO") as logs:
+            asyncio.run(scenario())
+            self.wait_until(lambda: not server._jobs)
+        self.assertIn(("POST", {"delete": ["pid-c"]}), self.requests("/queue"))
+        self.assertEqual(self.requests("/interrupt"), [("POST", {"prompt_id": "pid-c"})])
+        self.assertTrue(any("client stopped" in line for line in logs.output), logs.output)
+
+    def test_a_prompt_that_is_not_running_is_only_removed_from_the_queue(self):
+        self.running = False
+
+        async def scenario():
+            task = await self.start()
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        asyncio.run(scenario())
+        self.wait_until(lambda: not server._jobs)
+        self.assertIn(("POST", {"delete": ["pid-c"]}), self.requests("/queue"))
+        self.assertEqual(self.requests("/interrupt"), [])
+
+    def test_stopping_one_of_two_identical_requests_keeps_the_job(self):
+        async def scenario():
+            first = await self.start()
+            second = asyncio.create_task(server.generate_image("a fox", ""))
+            await asyncio.sleep(0.05)
+            first.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await first
+            await asyncio.sleep(0.05)
+            self.assertEqual(self.requests("/interrupt"), [])
+            second.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await second
+
+        asyncio.run(scenario())
+        self.wait_until(lambda: not server._jobs)
+        self.assertEqual(len(self.requests("/interrupt")), 1)
+
+    def test_client_disconnect_does_not_cancel(self):
+        async def scenario():
+            task = await self.start()
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        with mock.patch.object(server, "_shutting_down", threading.Event()) as shutting_down:
+            shutting_down.set()
+            asyncio.run(scenario())
+        self.assertEqual(self.requests("/interrupt"), [])
+        self.assertNotIn(("POST", {"delete": ["pid-c"]}), self.requests("/queue"))
+        for control in [getattr(f, "_andesito_control") for f, _ in server._jobs.values()]:
+            control.cancel()  # let the worker thread end
+
+    def test_cancel_generation_tool_cancels_and_the_waiting_call_reports_it(self):
+        async def scenario():
+            task = await self.start()
+            report = await server.cancel_generation()
+            result = await task
+            return report, result
+
+        report, result = asyncio.run(scenario())
+        self.assertEqual((report["cancelled"], report["prompt_ids"]), (1, ["pid-c"]))
+        self.assertTrue(result.is_error)
+        self.assertIn("cancelled", result.content[0].text)
+        self.assertEqual(self.requests("/interrupt"), [("POST", {"prompt_id": "pid-c"})])
+
+    def test_cancel_generation_with_nothing_running(self):
+        report = asyncio.run(server.cancel_generation())
+        self.assertEqual(report["cancelled"], 0)
+        self.assertIn("No image generation is running", report["message"])
+
+    def test_cancel_while_comfyui_starts_never_submits(self):
+        release = threading.Event()
+        entered = threading.Event()
+
+        class SlowComfy(StubComfy):
+            @contextlib.contextmanager
+            def session(self):
+                entered.set()
+                release.wait(5)
+                yield
+
+        async def scenario():
+            task = asyncio.create_task(server.generate_image("a fox", ""))
+            await asyncio.to_thread(entered.wait, 5)
+            report = await server.cancel_generation()
+            release.set()
+            return report, await task
+
+        with mock.patch.object(server, "comfy", SlowComfy()):
+            report, result = asyncio.run(scenario())
+        self.assertEqual((report["cancelled"], report["prompt_ids"]), (1, []))
+        self.assertTrue(result.is_error)
+        self.assertEqual(self.requests("/prompt"), [])
+
 if __name__ == "__main__":
     unittest.main()
