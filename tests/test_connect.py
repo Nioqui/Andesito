@@ -1,4 +1,5 @@
 import json
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -113,6 +114,77 @@ class ConnectBionicTests(ConnectTestCase):
         self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"servers": []})
 
 
+class ConnectHardeningTests(ConnectTestCase):
+    def test_connection_that_is_not_an_object_is_an_unexpected_format(self):
+        path = self.bionic_file({"servers": [{"id": "x", "connection": "weird"}]})
+        before = path.read_text(encoding="utf-8")
+        code, out = self.run_cli("connect", "bionic")
+        self.assertEqual(code, 1)
+        self.assertIn("not in the expected format", out)
+        self.assertEqual(path.read_text(encoding="utf-8"), before)
+
+    def test_file_that_is_not_utf8_is_an_unexpected_format(self):
+        path = self.bionic_file("x")
+        path.write_bytes(b'{"servers": [], "name": "\xff\xfe"}')
+        code, out = self.run_cli("connect", "bionic")
+        self.assertEqual(code, 1)
+        self.assertIn("not in the expected format", out)
+
+    def test_file_with_a_byte_order_mark_is_accepted(self):
+        path = self.bionic_file("x")
+        path.write_bytes(b"\xef\xbb\xbf" + json.dumps({"servers": []}).encode("utf-8"))
+        code, out = self.run_cli("connect", "bionic")
+        self.assertEqual(code, 0, out)
+
+    def test_two_runs_in_the_same_second_keep_both_backups(self):
+        path = self.bionic_file({"servers": [OTHER_BIONIC_SERVER]})
+        original = path.read_text(encoding="utf-8")
+        with mock.patch("time.strftime", return_value="20260101-000000"):
+            self.run_cli("connect", "bionic")
+            env = dict(self.env, ANDESITO_HOME=str(self.home))
+            with mock.patch.object(clients, "DESCRIPTION", "changed"):
+                self.run_cli("connect", "bionic", env=env)
+        contents = [b.read_text(encoding="utf-8") for b in self.backups()]
+        self.assertEqual(len(contents), 2)
+        self.assertIn(original, contents)
+
+    def test_default_home_removes_a_stale_home_override(self):
+        old = {"id": "a", "name": "Andesito", "description": "d", "enabled": True,
+               "connection": {"type": "stdio", "command": "C:\\v\\andesito-server.exe", "args": [],
+                              "env": {"ANDESITO_HOME": "C:\\old", "COMFYUI_URL": "u"}, "cwd": "C:\\old",
+                              "timeoutMs": 1}}
+        path = self.bionic_file({"servers": [old]})
+        env = {key: value for key, value in self.env.items() if key != "ANDESITO_HOME"}
+        env["APPDATA"] = str(self.tmp / "Roaming")
+        code, out = self.run_cli("connect", "bionic", env=env)
+        self.assertEqual(code, 0, out)
+        connection = json.loads(path.read_text(encoding="utf-8"))["servers"][0]["connection"]
+        self.assertEqual(connection["env"], {"COMFYUI_URL": "u"})
+
+    def test_only_the_old_key_is_migrated_other_andesito_entries_stay(self):
+        path = self.user / ".cursor" / "mcp.json"
+        path.parent.mkdir(parents=True)
+        second = {"command": "D:\\other\\andesito-server.exe", "args": [], "env": {"ANDESITO_HOME": "D:\\h"}}
+        path.write_text(json.dumps({"mcpServers": {"andesito-work": second,
+                                                   "comfyui-image": {"command": "x\\comfyui-image-server.exe"}}}),
+                        encoding="utf-8")
+        code, out = self.run_cli("connect", "cursor")
+        self.assertEqual(code, 0, out)
+        servers = json.loads(path.read_text(encoding="utf-8"))["mcpServers"]
+        self.assertEqual(set(servers), {"andesito-work", "andesito"})
+        self.assertEqual(servers["andesito-work"], second)
+
+    def test_a_failed_replace_leaves_the_file_and_no_temporary_file(self):
+        path = self.bionic_file({"servers": []})
+        with mock.patch("os.replace", side_effect=PermissionError("locked")):
+            code, out = self.run_cli("connect", "bionic")
+        self.assertEqual(code, 1)
+        self.assertIn("locked", out)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"servers": []})
+        self.assertEqual(sorted(p.name for p in path.parent.iterdir()), ["ng-mcp.json"])
+
+
+@unittest.skipUnless(sys.platform == "win32", "Claude Desktop paths in these tests are the Windows ones")
 class ConnectJsonClientTests(ConnectTestCase):
     def test_claude_creates_the_file_in_an_existing_claude_folder(self):
         folder = self.tmp / "Roaming" / "Claude"

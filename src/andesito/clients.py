@@ -25,6 +25,10 @@ SERVER_KEY = "andesito"
 DESCRIPTION = "Generates images with your ComfyUI workflow. Returns the image, its path and metadata."
 # Launcher names (without .exe) that identify an entry as ours, the old name included.
 _OUR_LAUNCHERS = ("andesito-server", "comfyui-image-server")
+# Key used by `client-config` before the rename; connect turns it into SERVER_KEY.
+_OLD_SERVER_KEY = "comfyui-image"
+# Environment variables connect owns: dropped from an entry when the current setup does not need them.
+_MANAGED_ENV = ("ANDESITO_HOME",)
 
 
 class ClientNotFound(Exception):
@@ -95,12 +99,26 @@ def _is_ours(command: Any) -> bool:
     return name.removesuffix(".exe") in _OUR_LAUNCHERS
 
 
+def _merged_env(previous: dict[str, Any], entry: ServerEntry) -> dict[str, Any]:
+    kept = {k: v for k, v in previous.items() if k not in _MANAGED_ENV}
+    return {**kept, **entry.env}
+
+
+def _bionic_servers(data: Any) -> list[dict[str, Any]]:
+    if not isinstance(data, dict) or not isinstance(data.get("servers"), list) or not all(
+            isinstance(s, dict) and isinstance(s.get("connection", {}), dict) for s in data["servers"]):
+        raise UnexpectedFormat('expected an object with a "servers" list of objects with a "connection" object')
+    return data["servers"]
+
+
+def _bionic_is_ours(server: dict[str, Any]) -> bool:
+    return _is_ours(server.get("connection", {}).get("command"))
+
+
 def _merge_bionic(data: Any, entry: ServerEntry) -> Any:
-    if not isinstance(data, dict) or not isinstance(data.get("servers"), list) \
-            or not all(isinstance(s, dict) for s in data["servers"]):
-        raise UnexpectedFormat('expected an object with a "servers" list')
+    _bionic_servers(data)
     result = copy.deepcopy(data)
-    ours = next((s for s in result["servers"] if _is_ours((s.get("connection") or {}).get("command"))), None)
+    ours = next((s for s in result["servers"] if _bionic_is_ours(s)), None)
     if ours is None:
         ours = {"id": str(uuid.uuid4()), "name": SERVER_NAME, "description": DESCRIPTION, "enabled": True,
                 "connection": {"type": "stdio", "env": {}}}
@@ -110,7 +128,7 @@ def _merge_bionic(data: Any, entry: ServerEntry) -> Any:
         raise UnexpectedFormat("the existing Andesito entry has an unexpected shape")
     ours["name"], ours["description"] = SERVER_NAME, DESCRIPTION
     connection.update(type="stdio", command=entry.command, args=[], cwd=entry.cwd, timeoutMs=entry.timeout_ms,
-                      env={**connection.get("env", {}), **entry.env})
+                      env=_merged_env(connection.get("env", {}), entry))
     return result
 
 
@@ -119,11 +137,12 @@ def _merge_mcp_servers(data: Any, entry: ServerEntry) -> Any:
         raise UnexpectedFormat('expected an object whose "mcpServers" is an object')
     result = copy.deepcopy(data)
     servers = result.setdefault("mcpServers", {})
-    for key in [k for k, v in servers.items() if k != SERVER_KEY and isinstance(v, dict) and _is_ours(v.get("command"))]:
-        del servers[key]  # the old "comfyui-image" entry becomes "andesito"
+    old = servers.get(_OLD_SERVER_KEY)
+    if isinstance(old, dict) and _is_ours(old.get("command")):
+        del servers[_OLD_SERVER_KEY]  # the pre-rename entry becomes SERVER_KEY
     previous = servers.get(SERVER_KEY) if isinstance(servers.get(SERVER_KEY), dict) else {}
     server: dict[str, Any] = {**previous, "command": entry.command, "args": []}
-    env = {**previous.get("env", {}), **entry.env} if isinstance(previous.get("env", {}), dict) else entry.env
+    env = _merged_env(previous.get("env", {}), entry) if isinstance(previous.get("env", {}), dict) else entry.env
     if env:
         server["env"] = env
     servers[SERVER_KEY] = server
@@ -141,9 +160,12 @@ def connect(client: str, entry: ServerEntry, *, env: Mapping[str, str], backup_d
         raise ClientNotFound(f"{name} was not found (no {path.parent}).")
 
     existed = path.is_file()
-    original = path.read_text(encoding="utf-8") if existed else ""
+    original = path.read_bytes() if existed else b""
     try:
-        data = json.loads(original) if original.strip() else {}
+        text = original.decode("utf-8-sig")  # tolerate the byte order mark some editors add
+        data = json.loads(text) if text.strip() else {}
+    except UnicodeDecodeError as exc:
+        raise UnexpectedFormat(f"it is not UTF-8 text ({exc})") from exc
     except json.JSONDecodeError as exc:
         raise UnexpectedFormat(f"it is not valid JSON ({exc})") from exc
     merged = (_merge_bionic if client == "bionic" else _merge_mcp_servers)(data, entry)
@@ -155,13 +177,21 @@ def connect(client: str, entry: ServerEntry, *, env: Mapping[str, str], backup_d
         backup_dir.mkdir(parents=True, exist_ok=True)
         stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
         backup = backup_dir / f"{client}-{stamp}-{path.name}"
-        backup.write_text(original, encoding="utf-8")
+        counter = 1
+        while backup.exists():  # never overwrite an earlier backup
+            backup = backup_dir / f"{client}-{stamp}-{counter}-{path.name}"
+            counter += 1
+        backup.write_bytes(original)
     temporary = path.with_name(path.name + ".andesito-tmp")
-    temporary.write_text(json.dumps(merged, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
-    was_ours = client == "bionic" and any(
-        _is_ours((s.get("connection") or {}).get("command")) for s in data.get("servers", []))
-    if client != "bionic":
+    try:
+        temporary.write_text(json.dumps(merged, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(temporary, path)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+        raise
+    if client == "bionic":
+        was_ours = any(_bionic_is_ours(s) for s in data["servers"])
+    else:
         was_ours = any(isinstance(v, dict) and _is_ours(v.get("command"))
                        for v in (data.get("mcpServers") or {}).values())
     return Outcome("updated" if was_ours else "added", path, backup)
