@@ -181,6 +181,30 @@ class ManagedComfyUITests(unittest.TestCase):
                 pass
         self.assertIn("needs comfyui_path", str(caught.exception))
 
+    def test_reports_starting_running_and_stopped(self):
+        events = []
+        self.become_reachable_after_start()
+        manager = self.make(on_state=events.append, idle_seconds=0.05)
+        with manager.session():
+            pass
+        time.sleep(0.3)
+        self.assertEqual(events, ["starting", "running", "stopped"])
+
+    def test_reports_stopped_when_startup_fails(self):
+        events = []
+        manager = self.make(on_state=events.append, startup_timeout=0.05)
+        with self.assertRaises(ComfyUIStartError):
+            with manager.session():
+                pass
+        self.assertEqual(events, ["starting", "stopped"])
+
+    def test_external_comfyui_reports_nothing(self):
+        events = []
+        self.reachable = True
+        with self.make(on_state=events.append).session():
+            pass
+        self.assertEqual(events, [])
+
 
 class DesktopCommandTests(unittest.TestCase):
     def test_builds_headless_command_from_desktop_layout(self):

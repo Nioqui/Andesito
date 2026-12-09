@@ -33,13 +33,19 @@ class StubComfy:
 
 
 def setUpModule():
-    global _comfy_patch
+    global _comfy_patch, _state_patch, _state_dir
     _comfy_patch = mock.patch.object(server, "comfy", StubComfy())
     _comfy_patch.start()
+    # Never write state files into the real user home while testing.
+    _state_dir = tempfile.TemporaryDirectory()
+    _state_patch = mock.patch.object(server, "STATE_DIR", Path(_state_dir.name))
+    _state_patch.start()
 
 
 def tearDownModule():
     _comfy_patch.stop()
+    _state_patch.stop()
+    _state_dir.cleanup()
 
 
 def run_tool(*args):
@@ -325,7 +331,8 @@ class ComfyProcessIntegrationTests(unittest.TestCase):
                 "SaveImageAdvanced": {"input": {"required": {}}, "output_node": True}}
         workflow = dict(self.workflow, **{"10": {"class_type": "VAELoader", "inputs": {"vae_name": "x"}}})
         replies = {"/system_stats": {"system": {}}, "/object_info": info}
-        with mock.patch.object(server, "load_workflow", return_value=workflow),                 mock.patch.object(server, "_request_json", side_effect=lambda path, **kw: replies[path]):
+        with mock.patch.object(server, "load_workflow", return_value=workflow), \
+                mock.patch.object(server, "_request_json", side_effect=lambda path, **kw: replies[path]):
             result = server.check_comfyui()
         self.assertTrue(result["reachable"])
         report = result["workflow"]
@@ -335,7 +342,8 @@ class ComfyProcessIntegrationTests(unittest.TestCase):
 
     def test_check_reports_role_problems_even_when_comfyui_is_down(self):
         broken = {"1": {"class_type": "SaveImage", "inputs": {}}}
-        with mock.patch.object(server, "load_workflow", return_value=broken),                 mock.patch.object(server, "_request_json", side_effect=RuntimeError("down")):
+        with mock.patch.object(server, "load_workflow", return_value=broken), \
+                mock.patch.object(server, "_request_json", side_effect=RuntimeError("down")):
             result = server.check_comfyui()
         self.assertFalse(result["reachable"])
         self.assertFalse(result["workflow"]["ok"])
@@ -532,7 +540,9 @@ class RobustnessTests(unittest.TestCase):
                 raise reply
             return contextlib.nullcontext(mock.Mock(read=lambda: json.dumps(reply).encode()))
 
-        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen),                 mock.patch.object(server, "POLL_INTERVAL_SECONDS", 0),                 mock.patch.object(server, "_download_image", return_value=Path("outputs/r.png")):
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen), \
+                mock.patch.object(server, "POLL_INTERVAL_SECONDS", 0), \
+                mock.patch.object(server, "_download_image", return_value=Path("outputs/r.png")):
             result = server._wait_and_collect("pid")
         self.assertEqual(result["saved_images"], [str(Path("outputs/r.png"))])
 
@@ -551,6 +561,42 @@ class RobustnessTests(unittest.TestCase):
         self.assertIn("outputs/a.png", text)
         self.assertIn("ERROR", text)
         self.assertIn("disk full", text)
+
+
+class StateFileTests(unittest.TestCase):
+    def read_state(self, folder):
+        return json.loads((Path(folder) / f"server-{__import__('os').getpid()}.json").read_text(encoding="utf-8"))
+
+    def test_main_writes_running_then_exited_state(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(server, "STATE_DIR", Path(tmp)), \
+                mock.patch.object(server, "_state", None), \
+                mock.patch.object(server, "_configure_logging"), \
+                mock.patch.object(server, "_run_stdio",
+                                  side_effect=lambda: self.assertEqual(self.read_state(tmp)["status"], "running")), \
+                mock.patch.object(server.os, "_exit", side_effect=SystemExit):
+            with self.assertRaises(SystemExit):
+                server.main()
+            data = self.read_state(tmp)
+            self.assertEqual((data["status"], data["exit_code"]), ("exited", 0))
+
+    def test_running_jobs_are_reported_while_waiting(self):
+        seen = []
+        done = {"pid": {"status": {"completed": True, "status_str": "success", "messages": []},
+                        "outputs": {"16": {"images": [{"filename": "r.png"}]}}}}
+
+        def fake_request(path, **kwargs):
+            if path == "/prompt":
+                return {"prompt_id": "pid"}
+            seen.append(list(server._state_jobs()))
+            return done
+
+        with mock.patch.object(server, "_request_json", side_effect=fake_request), \
+                mock.patch.object(server, "_report") as report, \
+                mock.patch.object(server, "_download_image", return_value=Path("outputs/r.png")):
+            server._submit_and_wait({"1": {"class_type": "X", "inputs": {}}})
+        self.assertEqual(seen, [["pid"]])
+        self.assertEqual([call.kwargs["jobs"] for call in report.call_args_list], [["pid"], []])
 
 
 if __name__ == "__main__":

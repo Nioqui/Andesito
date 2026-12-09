@@ -29,6 +29,7 @@ from mcp_types import CallToolResult, ImageContent, TextContent
 from comfyui_mcp.config import CONFIG_FILE, ConfigError, Settings, home_dir, load_settings
 from comfyui_mcp.runtime.launchers import LauncherError, launch_command
 from comfyui_mcp.runtime.manager import ManagedComfyUI
+from comfyui_mcp.status import ServerState, cleanup
 from comfyui_mcp.workflow import (Roles, WorkflowError, apply_prompts, detect_roles, parse_node_overrides,
                                   preflight, validate_api_workflow)
 from comfyui_mcp.workflow import load_workflow as load_workflow_file
@@ -95,6 +96,21 @@ _jobs: dict[tuple[str, str], tuple[Future[dict[str, Any]], float | None]] = {}
 _jobs_lock = threading.Lock()
 # prompt_ids submitted to ComfyUI whose result this process is still waiting for
 _pending_prompt_ids: set[str] = set()
+_pending_lock = threading.Lock()
+
+# State file read by `comfyui-mcp status` (and the tray): written on events, never polled.
+STATE_DIR = SETTINGS.home / "state"
+_state: ServerState | None = None
+
+
+def _report(**fields: Any) -> None:
+    if _state is not None:
+        _state.update(**fields)
+
+
+def _state_jobs() -> list[str]:
+    with _pending_lock:
+        return sorted(_pending_prompt_ids)
 
 
 def load_workflow() -> dict[str, Any]:
@@ -256,7 +272,8 @@ def _build_comfy_manager() -> ManagedComfyUI:
     command, cwd = found if found else (None, None)
     return ManagedComfyUI(command=command, cwd=cwd, log_path=SETTINGS.log_dir / "comfyui.log",
                           is_reachable=_api_reachable, idle_seconds=IDLE_SHUTDOWN_SECONDS,
-                          startup_timeout=STARTUP_TIMEOUT_SECONDS, unavailable_reason=reason)
+                          startup_timeout=STARTUP_TIMEOUT_SECONDS, unavailable_reason=reason,
+                          on_state=lambda state: _report(comfyui=state))
 
 
 comfy = _build_comfy_manager()
@@ -276,11 +293,15 @@ def _submit_and_wait(workflow: dict[str, Any], output_node: str | None = None) -
     if not isinstance(prompt_id, str) or not prompt_id:
         raise RuntimeError(f"ComfyUI did not return a prompt_id: {submitted!r}")
     logger.info("Submitted ComfyUI prompt_id=%s", prompt_id)
-    _pending_prompt_ids.add(prompt_id)
+    with _pending_lock:
+        _pending_prompt_ids.add(prompt_id)
+    _report(jobs=_state_jobs())
     try:
         return _wait_and_collect(prompt_id, output_node)
     finally:
-        _pending_prompt_ids.discard(prompt_id)
+        with _pending_lock:
+            _pending_prompt_ids.discard(prompt_id)
+        _report(jobs=_state_jobs())
 
 
 def _wait_and_collect(prompt_id: str, output_node: str | None = None) -> dict[str, Any]:
@@ -495,6 +516,9 @@ def main() -> None:
                 COMFYUI_URL, SETTINGS.config_path if SETTINGS.config_exists else "none")
     if SETTINGS_ERROR:
         logger.error("Invalid configuration (tools will report it): %s", SETTINGS_ERROR)
+    global _state
+    cleanup(STATE_DIR)
+    _state = ServerState(STATE_DIR, pid=os.getpid(), comfyui_url=COMFYUI_URL)
     code = 0
     try:
         _run_stdio()
@@ -504,7 +528,7 @@ def main() -> None:
     except BaseException as exc:
         logger.error("MCP server stopped with an error: %r", exc)
         code = 1
-    pending = sorted(_pending_prompt_ids)
+    pending = _state_jobs()
     if pending:
         logger.warning("Exiting with ComfyUI prompts still running (not cancelled; output stays in ComfyUI's "
                        "output folder): %s", ", ".join(pending))
@@ -512,6 +536,7 @@ def main() -> None:
         comfy.shutdown("MCP server exiting")  # only a ComfyUI this server started; never an external one
     except Exception as exc:
         logger.error("Could not stop managed ComfyUI: %r", exc)
+    _report(status="exited", exit_code=code)
     logger.info("MCP server exited (pid=%s, code=%s)", os.getpid(), code)
     logging.shutdown()
     # os._exit skips joining executor threads that are waiting on ComfyUI.

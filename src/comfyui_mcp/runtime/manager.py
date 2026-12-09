@@ -142,9 +142,11 @@ class ManagedComfyUI:
     def __init__(self, *, command: list[str] | None, cwd: Path | None, log_path: Path,
                  is_reachable: Callable[[], bool], idle_seconds: float, startup_timeout: float,
                  poll_interval: float = 1.0, start_process: Callable[..., Any] = _start_windowless,
-                 stop_process: Callable[[Any], None] = _stop_process, unavailable_reason: str | None = None) -> None:
+                 stop_process: Callable[[Any], None] = _stop_process, unavailable_reason: str | None = None,
+                 on_state: Callable[[str], None] | None = None) -> None:
         self.command, self.cwd, self.log_path = command, cwd, log_path
         self.unavailable_reason = unavailable_reason
+        self._on_state = on_state  # 'starting', 'running', 'stopped' for a ComfyUI this manager starts
         self._is_reachable, self._idle_seconds = is_reachable, idle_seconds
         self._startup_timeout, self._poll_interval = startup_timeout, poll_interval
         self._start_process, self._stop_process = start_process, stop_process
@@ -196,16 +198,23 @@ class ManagedComfyUI:
                                         + " Start ComfyUI yourself, or run `comfyui-mcp doctor`.")
             logger.info("ComfyUI is not reachable; starting it headless: %s", " ".join(self.command))
             started = time.monotonic()
-            self._process = self._start_process(self.command, self.cwd, self.log_path)
+            self._notify("starting")
+            try:
+                self._process = self._start_process(self.command, self.cwd, self.log_path)
+            except Exception:
+                self._notify("stopped")
+                raise
             deadline = started + self._startup_timeout
             while time.monotonic() < deadline:
                 code = self._process.poll()
                 if code is not None:
                     self._process = None
+                    self._notify("stopped")
                     raise ComfyUIStartError(f"ComfyUI exited during startup (exit code {code}). "
                                             f"Last log lines from {self.log_path}:\n{self._log_tail()}")
                 if self._is_reachable():
                     logger.info("ComfyUI is up (pid=%s) after %.1fs.", self._process.pid, time.monotonic() - started)
+                    self._notify("running")
                     return
                 time.sleep(self._poll_interval)
             self._stop_owned("startup timeout")
@@ -222,6 +231,14 @@ class ManagedComfyUI:
         if process is not None and process.poll() is None:
             logger.info("Stopping the ComfyUI started by this server (pid=%s): %s.", process.pid, reason)
             self._stop_process(process)
+            self._notify("stopped")
+
+    def _notify(self, state: str) -> None:
+        if self._on_state is not None:
+            try:
+                self._on_state(state)
+            except Exception as exc:  # status reporting must never break ComfyUI handling
+                logger.warning("State callback failed: %r", exc)
 
     def _cancel_idle_timer(self) -> None:
         if self._idle_timer is not None:
