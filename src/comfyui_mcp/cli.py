@@ -84,6 +84,10 @@ def _parser() -> argparse.ArgumentParser:
     status.add_argument("--json", action="store_true", help="machine-readable output")
     status.set_defaults(handler=_status)
 
+    tray = commands.add_parser("tray", help="show a status dot in the system tray, with notifications")
+    tray.add_argument("--interval", type=float, default=3.0, help="seconds between checks (default 3)")
+    tray.set_defaults(handler=_tray)
+
     serve = commands.add_parser("serve", help=f"run the MCP server over stdio (same as {SERVER_SCRIPT})")
     serve.set_defaults(handler=_serve)
 
@@ -383,6 +387,43 @@ def _status(context: _Context, args: argparse.Namespace) -> int:
         context.say(f"  pid {state['pid']}: {state['state']}, started {started}, ComfyUI it manages: "
                     f"{state.get('comfyui', 'stopped')}, running jobs: {jobs}")
     return 0 if alive else 1
+
+
+def _tray(context: _Context, args: argparse.Namespace) -> int:
+    try:
+        import PIL  # noqa: F401
+        import pystray  # noqa: F401
+    except ImportError:
+        context.say("error: the tray needs pystray and Pillow. Install them with: "
+                    "pip install \"comfyui-image-server[tray]\" (or: pip install pystray Pillow)")
+        return 1
+    from comfyui_mcp import tray
+    from comfyui_mcp.status import pid_alive, read_states, summarize
+
+    settings = context.settings()
+    lock = settings.home / "state" / "tray.pid"
+    try:
+        if pid_alive(int(lock.read_text(encoding="utf-8").strip())):
+            context.say("The tray is already running.")
+            return 1
+    except (OSError, ValueError):
+        pass
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text(str(os.getpid()), encoding="utf-8")
+
+    def read_status() -> tuple[str, str]:
+        return summarize(read_states(settings.home / "state"), comfyui_up=_reachable(settings.comfyui_url))
+
+    try:
+        context.say("Tray running; choose Quit from its menu to close it.")
+        tray.run_tray(read_status=read_status, output_dir=settings.output_dir, log_dir=settings.log_dir,
+                      interval=args.interval)
+    finally:
+        try:
+            lock.unlink()
+        except OSError:
+            pass
+    return 0
 
 
 # --- serve and client-config ------------------------------------------------------------------

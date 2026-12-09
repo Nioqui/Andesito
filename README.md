@@ -34,6 +34,7 @@ python -m venv .venv
 | `comfyui-mcp status [--json]` | Shows whether an MCP server and ComfyUI are running, as a color: green (server up, ComfyUI up), yellow (ComfyUI starting or generating), gray (server up, ComfyUI stopped), red (no server running; says whether the last one closed or stopped unexpectedly). Exits 1 when no server is running. |
 | `comfyui-mcp workflow add FILE [--name N] [--nodes SPEC] [--no-activate] [--force]` | Imports another workflow (validated first) and makes it active. |
 | `comfyui-mcp workflow list` / `use NAME` / `show` | Lists imported workflows, switches the active one, shows where the prompts go. |
+| `comfyui-mcp tray [--interval S]` | Shows the same color as a dot in the system tray and a notification on every change (for example "MCP server stopped"). Its menu opens the images and logs folders. Needs the `tray` extra: `pip install -e ".[tray]"`. Only one tray runs at a time. |
 | `comfyui-mcp serve` | Runs the MCP server over stdio. MCP clients use `comfyui-image-server` instead: the same server with zero arguments. |
 
 ## Your own workflow

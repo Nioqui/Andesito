@@ -9,6 +9,10 @@ description = "Local stdio MCP server that runs the project's ComfyUI API workfl
 requires-python = ">=3.10"
 dependencies = ["mcp==2.3.0"]
 
+[project.optional-dependencies]
+# Status dot in the system tray: comfyui-mcp tray
+tray = ["pystray>=0.19", "Pillow>=10"]
+
 [project.scripts]
 # Zero-argument launcher for MCP clients whose config has a single command field.
 comfyui-image-server = "comfyui_mcp.server:main"

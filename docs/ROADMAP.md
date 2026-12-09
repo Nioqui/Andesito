@@ -66,10 +66,11 @@ Moved to Phase 2: `comfyui-mcp workflow add` (needs the config folder) and `doct
   in a scratch home, stdio lifecycle for both entry points.
 - Moved to Phase 3: `comfyui-mcp status` (it reads the state file introduced there).
 
-### Phase 3: server status indicator (green / red dot)
+### Phase 3: server status indicator (green / red dot) (done)
 
-Progress: state file and `comfyui-mcp status [--json]` done (crash detection verified live by
-killing a server). Pending: the tray app and notifications (dependency decision below).
+State files, `comfyui-mcp status [--json]` and `comfyui-mcp tray` (pystray + Pillow as the
+optional `tray` extra). Crash detection verified live by killing a server. Still to check by eye:
+the icon and the Windows notifications.
 
 Requested: know when the server shuts down, with a notification or a dot that turns from green to red.
 
@@ -116,6 +117,6 @@ Requested: know when the server shuts down, with a notification or a dot that tu
 
 | Decision | Options |
 |---|---|
-| Tray implementation | `pystray` + `Pillow` (two dependencies, simple) vs. plain Windows API through `ctypes` (no dependency, more code) |
+| Tray implementation | Decided: `pystray` + `Pillow`, as the optional `tray` extra. |
 | Distribution channel | PyPI + `pipx`/`uv`, or GitHub releases only |
 | Public name | Decided for now: package `comfyui-image-server`, CLI `comfyui-mcp`, server launcher `comfyui-image-server`. Revisit before publishing. |

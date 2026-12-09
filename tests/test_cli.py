@@ -254,6 +254,41 @@ class StatusCommandTests(CliTestCase):
         self.assertEqual(data["servers"][0]["state"], "alive")
 
 
+class TrayCommandTests(CliTestCase):
+    def test_runs_the_tray_with_the_configured_folders_and_releases_the_lock(self):
+        calls = []
+
+        def fake_run_tray(**kwargs):
+            calls.append(kwargs)
+            self.assertTrue((self.home / "state" / "tray.pid").is_file())
+
+        with mock.patch("comfyui_mcp.tray.run_tray", side_effect=fake_run_tray), \
+                mock.patch.object(cli, "_reachable", return_value=False):
+            code, out = self.run_cli("tray", "--interval", "5")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(calls[0]["output_dir"], self.home / "outputs")
+        self.assertEqual(calls[0]["interval"], 5.0)
+        self.assertEqual(calls[0]["read_status"]()[0], "red")
+        self.assertFalse((self.home / "state" / "tray.pid").exists())
+
+    def test_second_tray_is_refused(self):
+        import os
+        (self.home / "state").mkdir(parents=True)
+        (self.home / "state" / "tray.pid").write_text(str(os.getpid()), encoding="utf-8")
+        with mock.patch("comfyui_mcp.tray.run_tray") as run_tray:
+            code, out = self.run_cli("tray")
+        self.assertEqual(code, 1)
+        self.assertIn("already running", out)
+        run_tray.assert_not_called()
+
+    def test_missing_dependencies_explain_how_to_install_them(self):
+        with mock.patch.dict("sys.modules", {"pystray": None}):
+            code, out = self.run_cli("tray")
+        self.assertEqual(code, 1)
+        self.assertIn("pip install", out)
+        self.assertIn("pystray", out)
+
+
 class ClientConfigTests(CliTestCase):
     def test_bionic_lists_the_fields_to_fill(self):
         code, out = self.run_cli("client-config", "bionic")

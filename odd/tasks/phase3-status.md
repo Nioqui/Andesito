@@ -15,10 +15,11 @@ Branch: `feat/status`. Delivery: ask-on-risk. Runner: `.venv\Scripts\python.exe 
 - [x] T1 S2 inline: state module (write, read, pid liveness, cleanup). RED (import) → 9 GREEN.
 - [x] T2 S2 inline: server and ComfyUI manager report events. RED 4 → GREEN (137 tests); live: real exe through the Bionic close sequence wrote running then exited (code 0) state.
 - [x] T3 S3 inline: `status` command + docs. RED 3 → GREEN (140 tests); live: clean close → red 'closed', running → gray, killed → red 'stopped unexpectedly'.
-- [ ] T4 S4: tray (blocked on the dependency decision).
+- [x] T4 S4 inline: tray with pystray + Pillow (optional extra). RED → GREEN (148 tests); live: real tray process stays up through a server start and kill, second tray refused. Not verified: the icon and notifications on screen (needs the user's eyes).
 
 Route: inline. Risk: item 4 (state updates from the generation threads and the idle timer thread: guarded by one lock).
 
 ## Log
 
 - L1 (2026-12-09) User: "hay que hacer lo que mas se pueda" (continuing after Phases 1-2, merged to main fccb5fd).
+- L2 (2026-12-09) User chose "pystray + Pillow (Recommended)" for the tray.
