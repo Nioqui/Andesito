@@ -104,7 +104,12 @@ a running job is joined, so the same prompt later gives a new image.
 
 ### Phase 5: distribution
 
-- Install as an isolated CLI tool (`pipx install` or `uv tool install`), then the setup commands.
+- Install as an isolated CLI tool. Decided (2026-12-10): uv plus a one-line installer, published on PyPI.
+  ComfyUI's own Python is not usable (Desktop and portable keep it private), and many users have no Python;
+  uv downloads one when needed. A packaged `.exe` is left for later: heavy, flagged by antivirus, costly to sign.
+  - `install.ps1`: installs uv when missing, then `uv tool install` with the tray extra; rerun to update.
+  - PyPI metadata in `pyproject.toml`; `docs/RELEASING.md` is the release checklist; `CHANGELOG.md`.
+  - Pending: license choice, PyPI account and first upload.
 - (done) `andesito connect bionic|claude|cursor`: writes the Andesito entry into the client's MCP config,
   so nobody copies values by hand (today `andesito client-config` only prints them).
   - Claude Desktop (`claude_desktop_config.json`) and Cursor (`~/.cursor/mcp.json`): documented formats.
@@ -115,7 +120,7 @@ a running job is joined, so the same prompt later gives a new image.
     values to copy by hand; finally, ask the user to restart the client.
   - Not used: `~/.lmstudio/mcp.json` and `lmstudio://` links are LM Studio's documented routes, but
     whether Bionic reads them is unverified.
-- Release checklist, changelog, versioning.
+- (done) Release checklist (`docs/RELEASING.md`), changelog, semantic versioning.
 - Then: the presentation website.
 
 ## v2 (after the first release)
@@ -158,5 +163,6 @@ it reaches files only through Andesito, and every action it takes is an explicit
 | Decision | Options |
 |---|---|
 | Tray implementation | Decided: `pystray` + `Pillow`, as the optional `tray` extra. |
-| Distribution channel | PyPI + `pipx`/`uv`, or GitHub releases only |
+| Distribution channel | Decided (2026-12-10): PyPI, installed with uv through `install.ps1`. |
+| License | Pending: needed before the first PyPI upload. |
 | Public name | Decided: Andesito. Package `andesito` (free on PyPI on 2026-12-09), CLI `andesito`, server launcher `andesito-server`; the old launcher `comfyui-image-server` stays as an alias. Home folder `%APPDATA%\andesito`, override `ANDESITO_HOME`. |

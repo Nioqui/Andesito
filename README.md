@@ -4,27 +4,37 @@ Generate images with your own ComfyUI workflow from any MCP client (LM Studio Bi
 
 Formerly `comfyui-image-server` / `comfyui-mcp`: the old `comfyui-image-server` launcher still works as an alias, so existing client configs keep running.
 
-Requirements: Python 3.10+ and an installed ComfyUI (Desktop, portable, or a manual install). The server does not install ComfyUI.
+Requirements: Windows and an installed ComfyUI (Desktop, portable, or a manual install). Andesito does not install ComfyUI. Python is not required beforehand: the installer uses [uv](https://docs.astral.sh/uv/), which downloads a Python for Andesito when the machine has none.
 
 ## Quick path
 
 ```powershell
-# 1. Install (from this folder)
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m pip install --no-deps -e .
+# 1. Install (run again later to update)
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/Nioqui/Andesito/main/install.ps1 | iex"
 
 # 2. Configure: import your workflow (ComfyUI > Workflow > Export (API)) and detect ComfyUI
-.\.venv\Scripts\andesito.exe init --workflow my-workflow.json
+andesito init --workflow my-workflow.json
 
 # 3. Check everything (add --start to also verify installed nodes and models)
-.\.venv\Scripts\andesito.exe doctor
+andesito doctor
 
 # 4. Add Andesito to your MCP client (close Bionic first), then restart the client
-.\.venv\Scripts\andesito.exe connect bionic     # or: claude, cursor
+andesito connect bionic     # or: claude, cursor
 ```
 
+The installer installs uv when it is missing, then runs `uv tool install` for Andesito with the tray extra. Until Andesito is on PyPI, install it from GitHub instead: set `$env:ANDESITO_INSTALL_SOURCE = "git+https://github.com/Nioqui/Andesito"` (needs Git) before step 1. With uv already installed, `uv tool install "andesito[tray]"` does the same as the installer.
+
 `doctor` prints one `[ok]` / `[fail]` line per check and exits with 1 when something needed is missing.
+
+### From source (development)
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install --no-deps -e ".[tray]"
+```
+
+Then use `.\.venv\Scripts\andesito.exe` in place of `andesito`.
 
 ## Commands
 
