@@ -933,6 +933,28 @@ class CancellationTests(unittest.TestCase):
             second.result(5)
         self.assertIsNot(first, second)
 
+    def test_the_cancelled_job_ending_keeps_the_new_one(self):
+        releases = [threading.Event(), threading.Event()]
+        calls = iter(releases)
+
+        def slow(positive, negative):
+            next(calls).wait(5)
+            return {"success": True, "prompt_id": "p", "saved_images": []}
+
+        with mock.patch.object(server, "_execute_generation", side_effect=slow):
+            first = server._submit_or_join("same", "")
+            self.wait_until(lambda: first.running())
+            first._andesito_control.cancel()
+            second = server._submit_or_join("same", "")
+            releases[0].set()  # the cancelled job ends while the new one still runs
+            first.result(5)  # the stub ignores the cancel; what matters is when it ends
+            time.sleep(0.1)  # let its done callback run
+            self.assertIs(server._jobs[("same", "")][0], second)
+            self.assertEqual(asyncio.run(server.cancel_generation())["cancelled"], 1)
+            releases[1].set()
+            with contextlib.suppress(server.GenerationCancelled):
+                second.result(5)
+
     def test_cancel_generation_with_nothing_running(self):
         report = asyncio.run(server.cancel_generation())
         self.assertEqual(report["cancelled"], 0)
