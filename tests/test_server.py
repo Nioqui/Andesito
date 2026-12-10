@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import contextlib
+import gc
 import json
 import struct
 import tempfile
@@ -820,6 +821,26 @@ class CancellationTests(unittest.TestCase):
         self.assertIn(("POST", {"delete": ["pid-c"]}), self.requests("/queue"))
         self.assertEqual(self.requests("/interrupt"), [("POST", {"prompt_id": "pid-c"})])
         self.assertTrue(any("client stopped" in line for line in logs.output), logs.output)
+
+    def test_client_stop_leaves_no_unretrieved_exception(self):
+        reported = []
+
+        async def scenario():
+            asyncio.get_running_loop().set_exception_handler(lambda loop, context: reported.append(context))
+            task = await self.start()
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            for _ in range(100):  # the job ends on its thread; its result reaches the loop afterwards
+                if not server._jobs:
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.1)
+            gc.collect()
+
+        with self.assertLogs(server.logger, "INFO"):
+            asyncio.run(scenario())
+        self.assertEqual([context.get("message") for context in reported], [])
 
     def test_client_stop_does_not_cancel_when_the_option_is_off(self):
         async def scenario():

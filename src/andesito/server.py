@@ -619,7 +619,10 @@ async def generate_image(
     try:
         # The wait is shielded: a timeout or a disconnect stops waiting without cancelling the job.
         # Only a client cancel of the last call waiting on it (the user's stop) cancels it, below.
-        result = await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(future)),
+        waiting = asyncio.wrap_future(future)
+        # Once nothing awaits it (stop, timeout), its outcome is read here so asyncio does not log it as lost.
+        waiting.add_done_callback(lambda done: done.cancelled() or done.exception())
+        result = await asyncio.wait_for(asyncio.shield(waiting),
                                         timeout=GENERATION_TIMEOUT_SECONDS + HTTP_TIMEOUT_SECONDS)
         return _success_result(result, positive_prompt)
     except asyncio.CancelledError:
