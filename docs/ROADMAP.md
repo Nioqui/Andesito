@@ -126,6 +126,33 @@ a running job is joined, so the same prompt later gives a new image.
 - Several workflow profiles selectable per call.
 - Linux and macOS launchers.
 
+### Possible update: interfaces in the chat, driven by Andesito (MCP Apps)
+
+Goal: the client shows the generation (status, progress, final image, open and save) without the model
+having to present anything. Small models (Gemma, Qwen) then cannot loop or misplace the image.
+
+Findings (2026-12-10, Bionic 1.2.6+2 on Windows):
+
+| Question | Answer |
+|----------|--------|
+| Can we change Bionic's source? | No. It is LM Studio's closed product (`"private": true`, `"license": "other"`), shipped as an obfuscated webpack bundle. |
+| Does Bionic support MCP Apps? | Not found. No `resourceUri` or `mcp-app` in its bundle; its only `ui://` strings are internal `bionic-ui://settings/...` links. |
+| Could we patch the bundle? | Not viable. Every auto-update erases the patch, the obfuscated names change per version, a bad patch can break Bionic, it likely breaks LM Studio's license, and it cannot ship to other users. Dropped. |
+
+Plan, when we take it up:
+
+1. **MCP Apps in Andesito** ([spec](https://modelcontextprotocol.io/extensions/apps)). `generate_image` declares a
+   `ui://` resource through `_meta.ui.resourceUri`. Andesito owns the state and the image, not the model.
+   Works in every client that supports MCP Apps, and in Bionic once LM Studio adds it, with no rework.
+2. **One state source, per operation.** The tray and the interface read the same Andesito state: service state
+   (idle / working / error) plus a state per operation id, so two generations never share one status.
+3. **Fallback for clients without MCP Apps** (Bionic today): keep the current result (image content plus a plain
+   next step) and measure whether the client shows the image content by itself.
+4. **Ask LM Studio** for MCP Apps support in Bionic. It is the only route to a native in-chat interface there.
+
+Security rules for any interface: no model text is ever run as interface code, the interface runs sandboxed,
+it reaches files only through Andesito, and every action it takes is an explicit, validated Andesito operation.
+
 ## Open decisions
 
 | Decision | Options |
