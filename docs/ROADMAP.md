@@ -109,7 +109,7 @@ a running job is joined, so the same prompt later gives a new image.
   uv downloads one when needed. A packaged `.exe` is left for later: heavy, flagged by antivirus, costly to sign.
   - `install.ps1`: installs uv when missing, then `uv tool install` with the tray extra; rerun to update.
   - PyPI metadata in `pyproject.toml`; `docs/RELEASING.md` is the release checklist; `CHANGELOG.md`.
-  - Pending: license choice, PyPI account and first upload.
+  - License: MIT (`LICENSE`). Pending: PyPI account and first upload.
 - (done) `andesito connect bionic|claude|cursor`: writes the Andesito entry into the client's MCP config,
   so nobody copies values by hand (today `andesito client-config` only prints them).
   - Claude Desktop (`claude_desktop_config.json`) and Cursor (`~/.cursor/mcp.json`): documented formats.
@@ -164,5 +164,5 @@ it reaches files only through Andesito, and every action it takes is an explicit
 |---|---|
 | Tray implementation | Decided: `pystray` + `Pillow`, as the optional `tray` extra. |
 | Distribution channel | Decided (2026-12-10): PyPI, installed with uv through `install.ps1`. |
-| License | Pending: needed before the first PyPI upload. |
+| License | Decided (2026-12-10): MIT. |
 | Public name | Decided: Andesito. Package `andesito` (free on PyPI on 2026-12-09), CLI `andesito`, server launcher `andesito-server`; the old launcher `comfyui-image-server` stays as an alias. Home folder `%APPDATA%\andesito`, override `ANDESITO_HOME`. |

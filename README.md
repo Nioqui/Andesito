@@ -137,3 +137,7 @@ Close Bionic and run `andesito connect bionic`, or enter the values from `andesi
 ```
 
 The suite needs no GPU and no running ComfyUI. Live checks: `andesito doctor --start`, and one generation from an MCP client.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
