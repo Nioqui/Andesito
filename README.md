@@ -73,6 +73,14 @@ The API export matters: a workflow saved with plain *Save* is rejected, and Ande
 
 ### Step 3. Set up Andesito
 
+Run `andesito` with no command. A menu shows what is set up and walks you through the rest with the arrow keys: import the workflow, set the ComfyUI folder, check that everything is ready, and connect your app. Steps 4 and 5 below are the same actions as commands, for scripts or if you prefer typing them.
+
+```powershell
+andesito
+```
+
+Or, without the menu:
+
 ```powershell
 andesito init --workflow "C:\path\to\my-workflow.json"
 ```
@@ -130,6 +138,7 @@ Formerly `comfyui-image-server` / `comfyui-mcp`: the old `comfyui-image-server` 
 
 | Command | What it does |
 |---|---|
+| `andesito` / `andesito setup` | Interactive setup menu: status, import or choose a workflow, set the ComfyUI folder, check, connect an app. Each entry runs the same code as its command. Needs a terminal; with output redirected, `andesito` alone prints the help instead. |
 | `andesito init [--workflow FILE] [--comfyui-path DIR] [--launcher L] [--url URL] [--nodes SPEC]` | Validates and imports the workflow, detects how to start ComfyUI, writes the config. Nothing is written if a check fails. |
 | `andesito doctor [--start]` | Checks config, workflow, launcher, ComfyUI, installed nodes and models, output folder. `--start` starts ComfyUI for the check and stops it afterwards. |
 | `andesito connect bionic\|claude\|cursor` | Writes the Andesito entry into that client's MCP config. Backs the file up first (to `backups/` in the home folder), adds or updates only the Andesito entry, leaves other servers alone, and writes nothing if the file is not in the expected format. Bionic must be closed. Running it again changes nothing. |
@@ -215,6 +224,7 @@ Close Bionic and run `andesito connect bionic`, or enter the values from `andesi
 |---|---|
 | `src/andesito/server.py` | MCP tools, ComfyUI API client, job reuse |
 | `src/andesito/cli.py` | `andesito` commands |
+| `src/andesito/setup.py` | interactive setup menu (runs the command handlers) |
 | `src/andesito/config.py` | settings and `config.json` |
 | `src/andesito/workflow/` | workflow loading, prompt-input detection, preflight |
 | `src/andesito/runtime/` | launchers and the on-demand ComfyUI process |

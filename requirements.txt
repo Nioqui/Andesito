@@ -1,1 +1,2 @@
 mcp==2.3.0
+questionary==2.1.1

@@ -37,9 +37,8 @@ function Install-Andesito {
     Write-Host ""
     Write-Host "Next steps (in this window, or in a new one):"
     Write-Host "  1. In ComfyUI, export your workflow: Workflow > Export (API)"
-    Write-Host "  2. andesito init --workflow <the exported .json>"
-    Write-Host "  3. andesito doctor"
-    Write-Host "  4. Close Bionic, then: andesito connect bionic   (or claude, or cursor)"
+    Write-Host "  2. Run: andesito"
+    Write-Host "     A menu imports the workflow, checks everything and connects your app."
 }
 
 try {
