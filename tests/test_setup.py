@@ -29,7 +29,7 @@ class ScriptedUI:
         self.offered[message] = (choices, default)
         answer = self._next("select", message)
         if answer is not None:
-            assert answer in [value for value, _ in choices], f"{answer!r} is not offered for {message!r}"
+            assert answer in [value for value, *_ in choices], f"{answer!r} is not offered for {message!r}"
         return answer
 
     def text(self, message, default=""):
@@ -40,6 +40,23 @@ class ScriptedUI:
 
     def confirm(self, message, default=True):
         return self._next("confirm", message)
+
+    # Output: one plain line per call, "<kind>: <text>", so tests can read what the user saw.
+    out = None
+
+    def intro(self, text):
+        print(f"intro: {text}", file=self.out)
+
+    def note(self, title, rows):
+        print(f"note: {title}", file=self.out)
+        for kind, label, value in rows:
+            print(f"  {kind}: {label} {value}", file=self.out)
+
+    def log(self, kind, text):
+        print(f"{kind}: {text}", file=self.out)
+
+    def outro(self, text):
+        print(f"outro: {text}", file=self.out)
 
 
 class SetupTests(unittest.TestCase):
@@ -63,6 +80,7 @@ class SetupTests(unittest.TestCase):
 
     def run_setup(self, *answers):
         ui = ScriptedUI(*answers)
+        ui.out = self.out
         code = setup.run_setup(self.context, ui)
         self.assertEqual(ui.answers, [], "not every scripted answer was used")
         return code, self.out.getvalue(), ui
@@ -145,7 +163,7 @@ class SetupTests(unittest.TestCase):
 
     def test_doctor_runs_from_the_menu(self):
         code, out, _ = self.run_setup("doctor", False, "exit")
-        self.assertIn("[fail] workflow: No workflow configured", out)
+        self.assertIn("error: workflow: No workflow configured", out)
 
     def test_connect_claude_from_the_menu_and_status_turns_connected(self):
         (self.tmp / "Roaming" / "Claude").mkdir(parents=True)
@@ -153,7 +171,7 @@ class SetupTests(unittest.TestCase):
         self.assertIn("Added Andesito to Claude Desktop", out)
         self.assertTrue(setup.is_connected("claude", self.env))
         code, out, ui = self.run_setup("connect", "claude", "exit")
-        self.assertIn(("claude", "Claude Desktop (connected, will update)"), ui.offered["Connect to which app?"][0])
+        self.assertIn(("claude", "Claude Desktop", "connected, will update"), ui.offered["Connect to which app?"][0])
 
     def test_connect_bionic_waits_until_it_is_closed(self):
         config = clients.config_path("bionic", self.env)
@@ -170,6 +188,38 @@ class SetupTests(unittest.TestCase):
         code, out, ui = self.run_setup("connect", "bionic", False, "exit")
         self.assertEqual(code, 0)
         self.assertNotIn("Added", out)
+
+    def test_step_results_are_shown_as_marked_lines_without_command_advice(self):
+        code, out, _ = self.run_setup("doctor", False, "exit")
+        self.assertNotIn("[ok]", out)
+        self.assertNotIn("[fail]", out)
+        self.assertIn("success: config:", out)
+        self.assertIn("error: workflow: No workflow configured. Choose Import a workflow in this menu.", out)
+        self.assertNotIn("andesito workflow add", out)
+        self.assertNotIn("andesito init", out)
+        self.assertIn("or choose Set the ComfyUI folder in this menu", out)
+        self.assertRegex(out, r"warn: \d+ check\(s\) failed\.")
+
+    def test_import_shows_the_roles_as_details_and_no_next_command(self):
+        code, out, _ = self.run_setup("workflow", str(self.workflow_file()), "exit")
+        self.assertIn("success: Imported", out)
+        self.assertIn("detail: positive: 11.text", out)
+        self.assertNotIn("Next: run", out)
+
+    def test_status_is_one_note_with_a_mark_per_row(self):
+        code, out, _ = self.run_setup("exit")
+        self.assertIn("note: Status", out)
+        self.assertIn("  todo: Workflow none", out)
+        self.assertIn("  todo: Claude Desktop not connected", out)
+        self.assertNotIn(str(self.home), out)  # no long paths in the status
+
+    def test_comfyui_row_says_it_starts_by_itself_when_a_launcher_can(self):
+        portable = self.tmp / "ComfyUI_windows_portable"
+        for rel in ("python_embeded/python.exe", "ComfyUI/main.py"):
+            (portable / rel).parent.mkdir(parents=True, exist_ok=True)
+            (portable / rel).write_text("")
+        _, out, _ = self.run_setup("comfyui", str(portable), "exit")
+        self.assertIn("  done: ComfyUI starts by itself when needed", out)
 
     def test_ctrl_c_cancels_the_setup(self):
         code, out, _ = self.run_setup(None)
@@ -198,7 +248,7 @@ class QuestionaryUITests(unittest.TestCase):
             return ask(setup.QuestionaryUI(input=inp, output=DummyOutput()))
 
     def test_select_starts_on_the_default_and_returns_values(self):
-        choices = [("workflow", "Import"), ("connect", "Connect"), ("exit", "Exit")]
+        choices = [("workflow", "Import", "a hint"), ("connect", "Connect", ""), ("exit", "Exit", "")]
         self.assertEqual(self.answer(["\r"], lambda ui: ui.select("?", choices, default="connect")), "connect")
         self.assertEqual(self.answer(["\x1b[B", "\r"], lambda ui: ui.select("?", choices)), "connect")
 
@@ -208,7 +258,15 @@ class QuestionaryUITests(unittest.TestCase):
         self.assertIs(self.answer(["n"], lambda ui: ui.confirm("?")), False)
 
     def test_ctrl_c_returns_none(self):
-        self.assertIsNone(self.answer(["\x03"], lambda ui: ui.select("?", [("exit", "Exit")])))
+        self.assertIsNone(self.answer(["\x03"], lambda ui: ui.select("?", [("exit", "Exit", "")])))
+
+
+class BoxTests(unittest.TestCase):
+    def test_box_lines_have_the_same_width_and_hold_every_row(self):
+        lines = setup.box("Status", ["✔ Workflow   my-flow", "· ComfyUI    not running"])
+        self.assertEqual(len({len(line) for line in lines}), 1, lines)
+        self.assertIn("Status", lines[0])
+        self.assertTrue(any("my-flow" in line for line in lines))
 
 
 class IsConnectedTests(unittest.TestCase):
