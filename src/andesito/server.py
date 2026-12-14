@@ -477,7 +477,10 @@ def _wait_and_collect(prompt_id: str, output_node: str | None = None) -> dict[st
 
 @server.tool()
 def check_comfyui() -> dict[str, Any]:
-    """Check whether the configured local ComfyUI API is reachable; never generates an image."""
+    """Check whether the configured local ComfyUI API is reachable; never generates an image.
+
+    It takes no arguments: pass an empty object. Example arguments: {}
+    """
     try:
         info = _request_json("/system_stats")
     except Exception as exc:
@@ -605,6 +608,9 @@ async def generate_image(
     Call it once per image the user asks for; it waits until the image is finished, which can take
     minutes. It returns the saved image path. To show the image, call attach_file once with that path
     and put the markdown it returns in your reply. Do not call generate_image again for the same request.
+
+    Pass the prompts inside an object, never a bare string.
+    Example arguments: {"positive_prompt": "a dachshund sleeping on a red sofa, soft morning light", "negative_prompt": "blurry, low quality"}
     """
     if not isinstance(positive_prompt, str) or not positive_prompt.strip():
         return _error_result("positive_prompt must be a non-empty string.")
@@ -652,7 +658,10 @@ async def generate_image(
 
 @server.tool()
 async def cancel_generation() -> dict[str, Any]:
-    """Cancel the image generation that is in progress. Use it only when the user asks to stop or cancel it."""
+    """Cancel the image generation that is in progress. Use it only when the user asks to stop or cancel it.
+
+    It takes no arguments: pass an empty object. Example arguments: {}
+    """
     with _jobs_lock:
         controls = [getattr(future, "_andesito_control", None) for future, done_at in _jobs.values()
                     if done_at is None and not future.done()]

@@ -3,6 +3,7 @@ import base64
 import contextlib
 import gc
 import json
+import re
 import struct
 import tempfile
 import threading
@@ -210,6 +211,20 @@ class GenerateImageToolTests(unittest.TestCase):
         self.assertIn("dachshund", positive)  # translate the meaning, not word by word
         self.assertIn("every subject", positive)
         self.assertIn("description", schema["negative_prompt"])
+
+    def test_every_tool_description_ends_with_example_arguments_that_fit_its_schema(self):
+        tools = asyncio.run(server.server.list_tools())
+        for tool in tools:
+            with self.subTest(tool=tool.name):
+                match = re.search(r"Example arguments: (\{.*\})$", tool.description.strip())
+                self.assertIsNotNone(match, f"{tool.name} has no example arguments")
+                example = json.loads(match.group(1))
+                self.assertIsInstance(example, dict)
+                properties = tool.input_schema.get("properties", {})
+                for key in example:
+                    self.assertIn(key, properties, f"{tool.name} example has unknown key {key}")
+                for key in tool.input_schema.get("required", []):
+                    self.assertIn(key, example, f"{tool.name} example misses required key {key}")
 
     def test_next_step_shows_the_prompt_that_was_used(self):
         with mock.patch.object(server, "_execute_generation", return_value=self.fake_result()):
