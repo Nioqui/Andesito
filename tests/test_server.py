@@ -100,7 +100,7 @@ class WorkflowTests(unittest.TestCase):
             with self.assertRaises(server.WorkflowError) as caught:
                 server.load_workflow()
         self.assertIn("andesito init", str(caught.exception))
-        self.assertIn("COMFYUI_WORKFLOW", str(caught.exception))
+        self.assertIn("ANDESITO_WORKFLOW", str(caught.exception))
 
     def test_invalid_config_file_is_reported_by_the_tools(self):
         with mock.patch.object(server, "SETTINGS_ERROR", "config.json: unknown setting(s) launchr"):

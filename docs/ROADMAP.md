@@ -35,13 +35,13 @@ Phases run in order; each phase ships with its tests and docs.
 
 ### Phase 1: bring your own workflow (custom nodes included) (done)
 
-1. **Any API workflow** — `COMFYUI_WORKFLOW` points to the file. A UI-format workflow (saved
+1. **Any API workflow** — `ANDESITO_WORKFLOW` points to the file. A UI-format workflow (saved
    with "Save" instead of "Export (API)") is rejected with export instructions.
 2. **Automatic role detection** — the positive and negative prompt inputs are found by following
    the sampler's `positive` / `negative` links (or a guider's `conditioning`) upstream to the
    first text input, including text fed by a primitive node. Works for any node pack, because it
    uses the graph, not node names. Ambiguous graphs stop with the candidate ids and the override
-   to use: `COMFYUI_WORKFLOW_NODES=positive=11,negative=12,output=16`.
+   to use: `ANDESITO_WORKFLOW_NODES=positive=11,negative=12,output=16`.
 3. **Outputs** — images come from every node that saved images (previews are skipped), so custom
    save nodes work; `output=<id>` limits it to one node.
 4. **Readable rejections** — ComfyUI itself rejects a prompt with a missing node type or model

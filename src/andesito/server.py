@@ -201,7 +201,7 @@ def load_workflow() -> dict[str, Any]:
         raise WorkflowError(f"Configuration error: {SETTINGS_ERROR}")
     if WORKFLOW_PATH is None:
         raise WorkflowError("No workflow configured. Run `andesito init --workflow <file>` or set "
-                            "COMFYUI_WORKFLOW to an API-format workflow exported from ComfyUI.")
+                            "ANDESITO_WORKFLOW to an API-format workflow exported from ComfyUI.")
     return load_workflow_file(WORKFLOW_PATH)
 
 

@@ -167,22 +167,24 @@ Settings live in `config.json` in the home folder: `%APPDATA%\andesito` on Windo
 
 | Setting | Environment variable | Default |
 |---|---|---|
-| `comfyui_url` | `COMFYUI_URL` | `http://127.0.0.1:8188` |
-| `workflow` | `COMFYUI_WORKFLOW` | none (set by `init` / `workflow add`) |
-| `workflow_nodes` | `COMFYUI_WORKFLOW_NODES` | empty: detect from the graph |
-| `launcher`: `auto`, `desktop`, `portable`, `manual`, `none` | `COMFYUI_AUTOSTART=0` forces `none` | `auto` (ComfyUI Desktop when found) |
+| `comfyui_url` | `ANDESITO_COMFYUI_URL` | `http://127.0.0.1:8188` |
+| `workflow` | `ANDESITO_WORKFLOW` | none (set by `init` / `workflow add`) |
+| `workflow_nodes` | `ANDESITO_WORKFLOW_NODES` | empty: detect from the graph |
+| `launcher`: `auto`, `desktop`, `portable`, `manual`, `none` | `ANDESITO_AUTOSTART=0` forces `none` | `auto` (ComfyUI Desktop when found) |
 | `comfyui_path`, `comfyui_python` | | none |
 | `extra_args` (list, e.g. `["--lowvram"]`) | | `[]` |
 | `output_dir`, `log_dir` | | `outputs`, `logs` in the home folder |
-| `generation_timeout_seconds` | `COMFYUI_TIMEOUT_SECONDS` | `1800` |
-| `http_timeout_seconds` | `COMFYUI_HTTP_TIMEOUT_SECONDS` | `10` |
-| `result_reuse_seconds` | `COMFYUI_RESULT_REUSE_SECONDS` | `3600` |
-| `idle_shutdown_seconds` | `COMFYUI_IDLE_SHUTDOWN_SECONDS` | `300` |
-| `startup_timeout_seconds` | `COMFYUI_STARTUP_TIMEOUT_SECONDS` | `300` |
+| `generation_timeout_seconds` | `ANDESITO_GENERATION_TIMEOUT_SECONDS` | `1800` |
+| `http_timeout_seconds` | `ANDESITO_HTTP_TIMEOUT_SECONDS` | `10` |
+| `result_reuse_seconds` | `ANDESITO_RESULT_REUSE_SECONDS` | `3600` |
+| `idle_shutdown_seconds` | `ANDESITO_IDLE_SHUTDOWN_SECONDS` | `300` |
+| `startup_timeout_seconds` | `ANDESITO_STARTUP_TIMEOUT_SECONDS` | `300` |
 | `seed`: `fixed` or `random` | | `fixed`: the workflow's seeds, so the same prompt gives the same image |
 | `free_vram_after_generation` | | `false`; `true` asks ComfyUI to unload its models after each generation (useful when an LLM shares the GPU; the next generation loads them again) |
 | `write_metadata` | | `true`: writes `<image>.json` next to each image with prompts, seeds, workflow and `prompt_id` |
 | `cancel_on_client_stop` | `ANDESITO_CANCEL_ON_STOP` (`1`/`0`) | `false`: a client cancel of `generate_image` does not cancel the job, because clients that time out send the same cancel as a user's stop. `andesito connect bionic` sets `ANDESITO_CANCEL_ON_STOP=1` in Bionic's entry |
+
+The variables' earlier names (`COMFYUI_URL`, `COMFYUI_WORKFLOW`, `COMFYUI_WORKFLOW_NODES`, `COMFYUI_AUTOSTART`, `COMFYUI_TIMEOUT_SECONDS`, `COMFYUI_HTTP_TIMEOUT_SECONDS`, `COMFYUI_RESULT_REUSE_SECONDS`, `COMFYUI_IDLE_SHUTDOWN_SECONDS`, `COMFYUI_STARTUP_TIMEOUT_SECONDS`) still work. When both names are set, the `ANDESITO_` one wins.
 
 Unknown keys and invalid values are errors (to catch typos); the server still starts and its tools report the problem.
 

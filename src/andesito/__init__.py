@@ -1,3 +1,3 @@
-"""ComfyUI image generation exposed as a local MCP server."""
+"""Andesito: generate images with your own ComfyUI workflow from any MCP client."""
 
 __version__ = "0.1.0"

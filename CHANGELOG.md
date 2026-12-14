@@ -13,3 +13,5 @@ First public release.
 - Seed mode, free VRAM after each generation, metadata sidecar next to each image.
 - Cancelling: `cancel_generation` in any client; the user's stop in Bionic (`cancel_on_client_stop`).
 - Windows installer `install.ps1` (uv); no Python needed beforehand.
+- Interactive setup menu: `andesito` alone (or `andesito setup`) in a terminal.
+- Environment variables are named `ANDESITO_*`; the earlier `COMFYUI_*` names still work as aliases.

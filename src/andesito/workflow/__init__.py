@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-OVERRIDE_VARIABLE = "COMFYUI_WORKFLOW_NODES"
+OVERRIDE_VARIABLE = "ANDESITO_WORKFLOW_NODES"
 _ROLE_KEYS = ("positive", "negative", "output")
 
 

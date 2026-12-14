@@ -20,12 +20,32 @@ LEGACY_WORKFLOW = "ComfyUI-Workflows-API.json"
 _PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 
 _NUMBERS = {  # setting -> (environment variable, default)
-    "generation_timeout_seconds": ("COMFYUI_TIMEOUT_SECONDS", 1800.0),
-    "http_timeout_seconds": ("COMFYUI_HTTP_TIMEOUT_SECONDS", 10.0),
-    "result_reuse_seconds": ("COMFYUI_RESULT_REUSE_SECONDS", 3600.0),
-    "idle_shutdown_seconds": ("COMFYUI_IDLE_SHUTDOWN_SECONDS", 300.0),
-    "startup_timeout_seconds": ("COMFYUI_STARTUP_TIMEOUT_SECONDS", 300.0),
+    "generation_timeout_seconds": ("ANDESITO_GENERATION_TIMEOUT_SECONDS", 1800.0),
+    "http_timeout_seconds": ("ANDESITO_HTTP_TIMEOUT_SECONDS", 10.0),
+    "result_reuse_seconds": ("ANDESITO_RESULT_REUSE_SECONDS", 3600.0),
+    "idle_shutdown_seconds": ("ANDESITO_IDLE_SHUTDOWN_SECONDS", 300.0),
+    "startup_timeout_seconds": ("ANDESITO_STARTUP_TIMEOUT_SECONDS", 300.0),
 }
+# Names these variables had before the rename to Andesito; still read when the new name is not set.
+ENV_ALIASES = {
+    "ANDESITO_COMFYUI_URL": "COMFYUI_URL",
+    "ANDESITO_WORKFLOW": "COMFYUI_WORKFLOW",
+    "ANDESITO_WORKFLOW_NODES": "COMFYUI_WORKFLOW_NODES",
+    "ANDESITO_AUTOSTART": "COMFYUI_AUTOSTART",
+    "ANDESITO_GENERATION_TIMEOUT_SECONDS": "COMFYUI_TIMEOUT_SECONDS",
+    "ANDESITO_HTTP_TIMEOUT_SECONDS": "COMFYUI_HTTP_TIMEOUT_SECONDS",
+    "ANDESITO_RESULT_REUSE_SECONDS": "COMFYUI_RESULT_REUSE_SECONDS",
+    "ANDESITO_IDLE_SHUTDOWN_SECONDS": "COMFYUI_IDLE_SHUTDOWN_SECONDS",
+    "ANDESITO_STARTUP_TIMEOUT_SECONDS": "COMFYUI_STARTUP_TIMEOUT_SECONDS",
+}
+
+
+def _from_env(env: Mapping[str, str], name: str) -> tuple[str, str] | None:
+    """(variable that was set, its value): the Andesito name first, then its old COMFYUI_ alias."""
+    for variable in (name, ENV_ALIASES.get(name)):
+        if variable and variable in env:
+            return variable, env[variable]
+    return None
 _STRINGS = ("comfyui_url", "workflow_nodes", "launcher")
 _PATHS = ("workflow", "output_dir", "log_dir", "comfyui_path", "comfyui_python")
 # cancel_on_client_stop: off by default because clients that time out (60 s in the TypeScript MCP SDK)
@@ -111,20 +131,21 @@ def load_settings(env: Mapping[str, str] | None = None, *, legacy_root: Path | N
     if legacy_root is not None:
         values.setdefault("workflow", Path(legacy_root) / LEGACY_WORKFLOW)
 
-    if env.get("COMFYUI_URL"):
-        values["comfyui_url"] = env["COMFYUI_URL"]
-    if env.get("COMFYUI_WORKFLOW"):
-        values["workflow"] = Path(env["COMFYUI_WORKFLOW"])
-    if "COMFYUI_WORKFLOW_NODES" in env:
-        values["workflow_nodes"] = env["COMFYUI_WORKFLOW_NODES"]
-    if env.get("COMFYUI_AUTOSTART", "").strip().lower() in {"0", "false", "no", "off"}:
+    if (url := _from_env(env, "ANDESITO_COMFYUI_URL")) and url[1]:
+        values["comfyui_url"] = url[1]
+    if (workflow := _from_env(env, "ANDESITO_WORKFLOW")) and workflow[1]:
+        values["workflow"] = Path(workflow[1])
+    if nodes := _from_env(env, "ANDESITO_WORKFLOW_NODES"):
+        values["workflow_nodes"] = nodes[1]  # an empty value clears the configured node ids
+    if (autostart := _from_env(env, "ANDESITO_AUTOSTART")) and \
+            autostart[1].strip().lower() in {"0", "false", "no", "off"}:
         values["launcher"] = "none"
     cancel_on_stop = env.get("ANDESITO_CANCEL_ON_STOP", "").strip().lower()
     if cancel_on_stop:
         values["cancel_on_client_stop"] = cancel_on_stop in {"1", "true", "yes", "on"}
-    for key, (variable, _) in _NUMBERS.items():
-        if env.get(variable):
-            values[key] = _positive_number(env[variable], variable)
+    for key, (name, _) in _NUMBERS.items():
+        if (found := _from_env(env, name)) and found[1]:
+            values[key] = _positive_number(found[1], found[0])
 
     if "comfyui_url" in values:
         values["comfyui_url"] = str(values["comfyui_url"]).rstrip("/")
