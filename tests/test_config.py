@@ -92,6 +92,32 @@ class PrecedenceTests(ConfigTestCase):
                           settings.result_reuse_seconds, settings.idle_shutdown_seconds,
                           settings.startup_timeout_seconds), (50, 5, 7, 8, 9))
 
+    def test_andesito_variables_override_config_file(self):
+        self.write_config({"comfyui_url": "http://127.0.0.1:9000", "workflow": "a.json", "launcher": "desktop",
+                           "workflow_nodes": "positive=1", "generation_timeout_seconds": 100})
+        env = dict(self.env, ANDESITO_COMFYUI_URL="http://10.0.0.3:8188", ANDESITO_WORKFLOW="E:/c.json",
+                   ANDESITO_WORKFLOW_NODES="positive=3", ANDESITO_AUTOSTART="0",
+                   ANDESITO_GENERATION_TIMEOUT_SECONDS="51", ANDESITO_HTTP_TIMEOUT_SECONDS="6",
+                   ANDESITO_RESULT_REUSE_SECONDS="17", ANDESITO_IDLE_SHUTDOWN_SECONDS="18",
+                   ANDESITO_STARTUP_TIMEOUT_SECONDS="19")
+        settings = load_settings(env, legacy_root=None)
+        self.assertEqual(settings.comfyui_url, "http://10.0.0.3:8188")
+        self.assertEqual(settings.workflow, Path("E:/c.json"))
+        self.assertEqual(settings.workflow_nodes, "positive=3")
+        self.assertEqual(settings.launcher, "none")
+        self.assertEqual((settings.generation_timeout_seconds, settings.http_timeout_seconds,
+                          settings.result_reuse_seconds, settings.idle_shutdown_seconds,
+                          settings.startup_timeout_seconds), (51, 6, 17, 18, 19))
+
+    def test_andesito_name_wins_over_its_old_comfyui_alias(self):
+        env = dict(self.env, ANDESITO_COMFYUI_URL="http://new:1", COMFYUI_URL="http://old:1",
+                   ANDESITO_WORKFLOW_NODES="", COMFYUI_WORKFLOW_NODES="positive=9",
+                   ANDESITO_GENERATION_TIMEOUT_SECONDS="70", COMFYUI_TIMEOUT_SECONDS="80")
+        settings = load_settings(env, legacy_root=None)
+        self.assertEqual(settings.comfyui_url, "http://new:1")
+        self.assertEqual(settings.workflow_nodes, "")
+        self.assertEqual(settings.generation_timeout_seconds, 70)
+
     def test_autostart_on_keeps_the_configured_launcher(self):
         self.write_config({"launcher": "manual"})
         self.assertEqual(load_settings(dict(self.env, COMFYUI_AUTOSTART="1"), legacy_root=None).launcher, "manual")
@@ -127,6 +153,9 @@ class InvalidConfigTests(ConfigTestCase):
         with self.assertRaises(ConfigError) as caught:
             load_settings(dict(self.env, COMFYUI_TIMEOUT_SECONDS="ten"), legacy_root=None)
         self.assertIn("COMFYUI_TIMEOUT_SECONDS", str(caught.exception))
+        with self.assertRaises(ConfigError) as caught:
+            load_settings(dict(self.env, ANDESITO_GENERATION_TIMEOUT_SECONDS="ten"), legacy_root=None)
+        self.assertIn("ANDESITO_GENERATION_TIMEOUT_SECONDS", str(caught.exception))
 
 
 class GenerationOptionTests(ConfigTestCase):

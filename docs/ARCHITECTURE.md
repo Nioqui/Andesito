@@ -88,9 +88,9 @@ is gone or the heartbeat is stale, so a crashed or killed server is detected too
 ## Configuration
 
 Precedence, highest first: environment variable → `config.json` → built-in default.
-Existing variables (`COMFYUI_URL`, `COMFYUI_TIMEOUT_SECONDS`, `COMFYUI_AUTOSTART`,
-`COMFYUI_IDLE_SHUTDOWN_SECONDS`, `COMFYUI_STARTUP_TIMEOUT_SECONDS`,
-`COMFYUI_RESULT_REUSE_SECONDS`) keep working, so current client configs do not break.
+Variables are named `ANDESITO_*` (see the README). Their names from before the rename
+(`COMFYUI_URL`, `COMFYUI_TIMEOUT_SECONDS`, `COMFYUI_WORKFLOW`, ...) keep working as aliases,
+so current client configs do not break; when both are set, the `ANDESITO_*` name wins.
 
 ## Testing strategy
 

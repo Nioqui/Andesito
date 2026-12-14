@@ -73,14 +73,14 @@ class RoleDetectionTests(unittest.TestCase):
         message = str(caught.exception)
         self.assertIn("11", message)
         self.assertIn("17", message)
-        self.assertIn("COMFYUI_WORKFLOW_NODES", message)
+        self.assertIn("ANDESITO_WORKFLOW_NODES", message)
 
     def test_no_prompt_node_found_names_the_override(self):
         workflow = {"1": {"class_type": "LoadImage", "inputs": {"image": "a.png"}},
                     "2": {"class_type": "SaveImage", "inputs": {"images": ["1", 0]}}}
         with self.assertRaises(WorkflowError) as caught:
             detect_roles(workflow)
-        self.assertIn("COMFYUI_WORKFLOW_NODES=positive=", str(caught.exception))
+        self.assertIn("ANDESITO_WORKFLOW_NODES=positive=", str(caught.exception))
 
     def test_overrides_win_over_detection(self):
         workflow = sd_workflow()
