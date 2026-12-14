@@ -151,6 +151,18 @@ def _merge_mcp_servers(data: Any, entry: ServerEntry) -> Any:
     return result
 
 
+def is_connected(client: str, env: Mapping[str, str], platform: str = sys.platform) -> bool:
+    """Whether the client's MCP config already has an Andesito entry; an unreadable config counts as no."""
+    try:
+        data = json.loads(config_path(client, env, platform).read_bytes().decode("utf-8-sig"))
+        if client == "bionic":
+            return any(_bionic_is_ours(server) for server in _bionic_servers(data))
+        servers = data.get("mcpServers") or {}
+        return any(isinstance(server, dict) and _is_ours(server.get("command")) for server in servers.values())
+    except (OSError, ValueError, UnexpectedFormat, AttributeError):
+        return False
+
+
 def connect(client: str, entry: ServerEntry, *, env: Mapping[str, str], backup_dir: Path,
             platform: str = sys.platform, now: float | None = None) -> Outcome:
     path = config_path(client, env, platform)

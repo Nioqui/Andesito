@@ -35,8 +35,10 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
     parser = _parser()
     args = parser.parse_args(argv)
     if not getattr(args, "handler", None):
-        parser.print_help(out)
-        return 2
+        if not _interactive():
+            parser.print_help(out)
+            return 2
+        args.handler = _setup  # `andesito` alone in a terminal opens the setup menu
     context = _Context(env=env, out=out, legacy_root=legacy_root)
     try:
         return args.handler(context, args)
@@ -65,6 +67,9 @@ def _parser() -> argparse.ArgumentParser:
                                      "workflow from any MCP client.")
     parser.add_argument("--version", action="version", version=f"andesito {__version__}")
     commands = parser.add_subparsers(title="commands", metavar="<command>")
+
+    setup = commands.add_parser("setup", help="interactive setup menu (what `andesito` alone opens in a terminal)")
+    setup.set_defaults(handler=_setup)
 
     init = commands.add_parser("init", help="detect ComfyUI, import a workflow and write the config")
     init.add_argument("--workflow", type=Path, help="API-format workflow exported from ComfyUI")
@@ -116,6 +121,27 @@ def _parser() -> argparse.ArgumentParser:
     show.set_defaults(handler=_workflow_show)
     workflow.set_defaults(handler=lambda context, args: (workflow.print_help(context.out), 2)[1])
     return parser
+
+
+# --- setup ----------------------------------------------------------------------------------
+
+def _interactive() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def _setup(context: _Context, args: argparse.Namespace) -> int:
+    if not _interactive():
+        context.say("error: andesito setup needs an interactive terminal. Use the commands instead "
+                    "(see andesito --help).")
+        return 1
+    from andesito import setup
+
+    try:
+        ui = setup.QuestionaryUI()
+    except ImportError:
+        context.say("error: the setup menu needs questionary. Install it with: pip install questionary")
+        return 1
+    return setup.run_setup(context, ui)
 
 
 # --- workflow -------------------------------------------------------------------------------
